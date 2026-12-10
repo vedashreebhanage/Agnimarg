@@ -1,9 +1,15 @@
 fastapi
 uvicorn
 networkx
+numpy             # risk map lookups (backend/risk_grid.py)
 requests
 pyyaml           # reads the region config (website settings)
 python-multipart # field-report form uploads
+
+sqlalchemy>=2       # database access (Phase 0)
+alembic             # schema migrations
+psycopg[binary]>=3.2  # PostgreSQL driver
+redis               # job queue and shared limits (Phase 2)
 
 # dev/test
 pytest

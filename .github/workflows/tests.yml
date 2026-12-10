@@ -5,8 +5,21 @@ on:
   pull_request:
 
 jobs:
-  pytest:
+  web:
+    # Web app only (requirements.txt): tests that need the geo/ML libraries are skipped here and run in the "ml" job.
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgis/postgis:16-3.4
+        env:
+          POSTGRES_USER: agnimarg
+          POSTGRES_PASSWORD: ci-only
+          POSTGRES_DB: agnimarg_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U agnimarg -d agnimarg_test" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      AGNIMARG_TEST_DATABASE_URL: postgresql+psycopg://agnimarg:ci-only@localhost:5432/agnimarg_test   # disposable CI database
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -14,3 +27,20 @@ jobs:
           python-version: "3.12"
       - run: pip install -r requirements.txt
       - run: pytest tests/ -v
+
+  ml:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: pip install -r requirements.txt -r requirements-ml.txt tabulate
+      - run: pytest tests/ -v
+
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker compose config -q
+      - run: docker build -t agnimarg-api .

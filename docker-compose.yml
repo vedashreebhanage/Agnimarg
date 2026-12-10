@@ -1,0 +1,45 @@
+# Local development stack. Start: docker compose up --build
+# Everything here uses free, open-source images. Passwords below are for localhost only.
+services:
+  db:
+    image: postgis/postgis:16-3.4
+    environment:
+      POSTGRES_USER: agnimarg
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-agnimarg-local-only}
+      POSTGRES_DB: agnimarg
+    ports:
+      - "127.0.0.1:5433:5432"          # 5433 on your computer, so it does not clash with a Postgres you already run on 5432
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U agnimarg -d agnimarg"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "127.0.0.1:6380:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  api:
+    build: .
+    environment:
+      DATABASE_URL: postgresql+psycopg://agnimarg:${POSTGRES_PASSWORD:-agnimarg-local-only}@db:5432/agnimarg
+      REDIS_URL: redis://redis:6379/0
+      AGNIMARG_ENV: development
+    ports:
+      - "127.0.0.1:8742:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+volumes:
+  pgdata:

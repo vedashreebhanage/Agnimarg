@@ -25,7 +25,9 @@ from pydantic import BaseModel, Field
 
 import audit
 import auth
+import cache
 import config_guard
+import db
 import exodus
 import graph_data
 import intake
@@ -76,6 +78,8 @@ def health():
         "graph_nodes": _ROAD_GRAPH.number_of_nodes(),
         "graph_edges": _ROAD_GRAPH.number_of_edges(),
         "event_label": _EVENT["label"],
+        "database": db.check(),
+        "redis": cache.check(),
     }
 
 

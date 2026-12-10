@@ -17,6 +17,8 @@ automatically after `python -m integration.publish_web config/uttarakhand.yaml`.
 Demo logins (local only): `authority1` / `demo-authority-pass` and `citizen1` / `demo-citizen-pass`.
 The demo audit log is visible to authority users only.
 
+Docker, PostGIS and Redis setup: see `docs/DEVELOPMENT.md`. The roadmap is in `docs/BACKEND_ROADMAP.md`.
+
 ### Hosting settings
 
 Set `AGNIMARG_ENV=production`, `AGNIMARG_SIGNING_KEY` and `AGNIMARG_AUTH_SECRET`; the server refuses to start with
