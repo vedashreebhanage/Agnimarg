@@ -12,9 +12,11 @@ from pydantic import BaseModel, Field
 import audit
 import auth
 import danger
+import exposure
 import firms
 import incident_store
 import incidents
+import weather
 import web_api
 
 router = APIRouter(prefix="/api/v1")
@@ -158,6 +160,40 @@ def set_status(incident_id: str, body: StatusBody, authorization: str | None = H
     incident_store.save_many(_db(), [inc])
     audit.record("incident_status", actor=who["username"], details={"id": incident_id, "status": body.status})
     return {"id": incident_id, "status": inc["status"], "response_minutes": incidents.response_minutes(inc)}
+
+
+def _optional_shelters() -> list[dict]:
+    """shelters.json (verified shelters, same folder as the other published layers) if someone has provided it."""
+    import json
+    cfg = web_api.settings()
+    path = os.path.join(cfg["sample_dir"] if web_api._using_sample() else cfg["output_dir"], "shelters.json")
+    if not os.path.exists(path):
+        return []
+    with open(path, encoding="utf-8") as f:
+        return json.load(f)["shelters"]
+
+
+@router.get("/incidents/{incident_id}/exposure")
+def incident_exposure(incident_id: str, authorization: str | None = Header(default=None)):
+    """Officials: villages in the downwind cones of this incident, with advice levels and nearest safe shelter candidate."""
+    _official(authorization)
+    inc = incident_store.get(_db(), incident_id)
+    if inc is None:
+        raise HTTPException(404, "No such incident.")
+    w = weather.fetch_live_weather(inc["lat"], inc["lon"])
+    places = web_api._load("villages")["villages"]
+    shelters = [p | {"kind": p["type"]} for p in places if p["type"] in ("hospital", "school")]
+    extra = _optional_shelters()
+    risk = min(1.0, max(0.0, (inc["max_frp"] or 5.0) / 50.0 + 0.3))
+    out = exposure.compute(inc["lat"], inc["lon"], w["wind_speed_kmh"], w["wind_direction_deg"], risk,
+                           [p for p in places if p["type"] not in ("hospital", "school")], shelters + extra)
+    warnings = []
+    if web_api._using_sample():
+        warnings.append("SAMPLE DATA: villages are synthetic.")
+    if str(w["source"]).startswith("fallback"):
+        warnings.append("Live weather unavailable: wind values are a fixed fallback, so the cones are indicative only.")
+    return {"incident": _public(inc), "weather": {k: w.get(k) for k in ("source", "wind_speed_kmh", "wind_direction_deg")},
+            "risk_input": round(risk, 2), "warnings": warnings} | out
 
 
 # ---------------------------------------------------------------- 7-day danger
