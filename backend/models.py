@@ -120,3 +120,32 @@ sensor_readings = Table(
     Column("smoke_ppm", Float),
     Column("received_at", Float, nullable=False),
 )
+
+users = Table(
+    "users", metadata,
+    Column("username", Text, primary_key=True),
+    Column("email", Text, nullable=False, unique=True),
+    Column("password_hash", Text, nullable=False),
+    Column("role", Text, nullable=False, server_default="citizen"),
+    Column("status", Text, nullable=False, server_default="active"),     # pending (awaiting email) | active | disabled
+    Column("failed_logins", Integer, nullable=False, server_default="0"),
+    Column("locked_until", Float),
+    Column("prefs", _JSON, nullable=False),                               # {"districts": [...], "language": "en"}
+    Column("created_at", Float, nullable=False),
+    Column("last_login", Float),
+)
+
+user_tokens = Table(
+    "user_tokens", metadata,
+    Column("token_hash", Text, primary_key=True),      # sha256 of the emailed token; the token itself is never stored
+    Column("username", Text, nullable=False),
+    Column("purpose", Text, nullable=False),           # confirm | reset
+    Column("expires_at", Float, nullable=False),
+    Column("used_at", Float),
+)
+
+revoked_sessions = Table(
+    "revoked_sessions", metadata,
+    Column("sid", Text, primary_key=True),
+    Column("expires_at", Float, nullable=False),
+)

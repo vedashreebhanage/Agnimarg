@@ -30,6 +30,7 @@ LAYERS = {"districts": "districts.geojson", "cells": "cells.json", "detections":
           "villages": "villages.json", "history": "history.json", "meta": "meta.json", "risk": "risk.json"}
 PHOTO_TYPES = {b"\xff\xd8\xff": ".jpg", b"\x89PNG\r\n\x1a\n": ".png"}
 STALE_AFTER_DAYS = 7
+CITIZEN_REPORTS_PER_DAY = 5
 
 router = APIRouter(prefix="/api/v1")
 
@@ -241,9 +242,11 @@ def patrol(district: str | None = None, top: int = 20):
 
 @router.get("/reports")
 def list_reports(district: str | None = None, days: int | None = None, authorization: str | None = Header(default=None)):
-    _identity(authorization)
+    who = _identity(authorization)
     since = (datetime.now().timestamp() - days * 86400) if days else None
     rows = reports.list_reports(settings()["database"], district, since)
+    if who["role"] == "citizen":                 # citizens see only the reports they sent
+        rows = [r for r in rows if r["reporter"] == who["username"]]
     for r in rows:
         r["photo_url"] = f"/api/v1/reports/{r['id']}/photo" if r.pop("photo_file") else None
     return {"reports": rows}
@@ -256,9 +259,14 @@ async def add_report(
     photo: UploadFile | None = File(None), authorization: str | None = Header(default=None),
 ):
     who = _identity(authorization)
-    if who["role"] not in auth.CAN_REPORT:
+    if who["role"] not in auth.CAN_REPORT | {"citizen"}:
         raise HTTPException(403, "Your account can view reports but not send them.")
     s = settings()
+    if who["role"] == "citizen":
+        sent = [r for r in reports.list_reports(s["database"], since=datetime.now().timestamp() - 86400, limit=1000)
+                if r["reporter"] == who["username"]]
+        if len(sent) >= CITIZEN_REPORTS_PER_DAY:
+            raise HTTPException(429, f"You can send at most {CITIZEN_REPORTS_PER_DAY} reports a day.")
 
     district = district_at(lon, lat, _load("districts"))
     if district is None:
@@ -321,9 +329,11 @@ def review_report(report_id: int, body: Review, authorization: str | None = Head
 
 @router.get("/reports/{report_id}/photo")
 def report_photo(report_id: int, authorization: str | None = Header(default=None)):
-    _identity(authorization)
+    who = _identity(authorization)
     s = settings()
     r = reports.get(s["database"], report_id)
+    if r and who["role"] == "citizen" and r["reporter"] != who["username"]:
+        r = None                                  # a citizen cannot see other people's photos
     if not r or not r["photo_file"]:
         raise HTTPException(404, "No photo for this report.")
     path = os.path.join(s["uploads_dir"], os.path.basename(r["photo_file"]))

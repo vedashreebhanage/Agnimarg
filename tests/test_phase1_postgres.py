@@ -200,3 +200,29 @@ def test_incidents_roundtrip_on_postgres(pg):
     with pytest.raises((IntegrityError, DataError)):
         with pg[0].begin() as c:
             c.execute(text("UPDATE incidents SET status = 'bogus'"))
+
+
+def test_accounts_on_postgres(pg):
+    import accounts
+    import auth
+    from sqlalchemy.exc import IntegrityError as IE
+    r = accounts.register("pg_user", "pg_user@example.org", "correct-horse-battery")
+    assert r["status"] in ("active", "pending")
+    if r["status"] == "pending":
+        assert accounts.confirm(r["confirm_token"])
+    assert auth.verify_credentials("pg_user", "correct-horse-battery")["role"] == "citizen"
+    with pytest.raises(accounts.AccountError):
+        accounts.register("pg_user", "other@example.org", "correct-horse-battery")          # unique username
+    with pytest.raises(accounts.AccountError):
+        accounts.register("pg_user2", "pg_user@example.org", "correct-horse-battery")       # unique email
+    with pytest.raises((IE, DataError)):
+        with pg[0].begin() as c:
+            c.execute(text("UPDATE users SET role = 'root'"))
+    with pytest.raises((IE, DataError)):
+        with pg[0].begin() as c:
+            c.execute(text("UPDATE users SET status = 'banana'"))
+    tok = auth.issue_token("pg_user", "citizen")
+    payload = auth.verify_token(tok)
+    assert payload is not None
+    accounts.revoke_session(payload)
+    assert auth.verify_token(tok) is None

@@ -35,6 +35,7 @@ import risk_grid
 import sentinel
 import simulations
 import weather as weather_mod
+import accounts_api
 import hardening
 import incidents_api
 import notify_api
@@ -103,7 +104,11 @@ def _require_auth(authorization: str | None) -> dict:
 
 @app.post("/api/login")
 def login(req: LoginRequest):
-    user = auth.verify_credentials(req.username, req.password)
+    try:
+        user = auth.verify_credentials(req.username, req.password)
+    except auth.AccountLocked:
+        audit.record("login_locked", actor=req.username, details={})
+        raise HTTPException(status_code=423, detail="Too many wrong passwords. Try again in 15 minutes or reset your password.")
     if not user:
         audit.record("login_failed", actor=req.username, details={})
         raise HTTPException(status_code=401, detail="Invalid username or password.")
@@ -327,6 +332,7 @@ app.include_router(web_api.router)
 app.include_router(incidents_api.router)
 app.include_router(notify_api.router)
 app.include_router(sensors_api.router)
+app.include_router(accounts_api.router)
 
 # The new website is served at "/"; the prototype's one-page demo now lives at "/demo/".
 app.mount("/", StaticFiles(directory=os.path.join(os.path.dirname(__file__), "..", "frontend"), html=True), name="frontend")

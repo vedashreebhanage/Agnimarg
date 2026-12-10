@@ -65,8 +65,9 @@ Dev: Vite proxy `/api` to `http://127.0.0.1:8742`. Production: the built `web/di
 - Security: token handling as in section 4, no secrets in the bundle, escape all API text, strict CSP-compatible code (no inline script), external links `rel="noopener noreferrer"`.
 - Tests: unit tests for adapters and role guards; Playwright flows: visitor browse, login, verify an incident and issue an alert (against the real local backend with demo users), report a fire, logout; screenshots at 360, 768, 1440 px.
 
-## 8. Backend gaps (Soham and Claude build these; the frontend uses a typed mock adapter until they exist)
-Register, me, logout, forgot/reset password, email confirmation, user administration (roles), citizen fire reports (rate limited, hidden until reviewed), saved districts per user, subscription list for a signed-in user, web push subscription, SSE or polling for live incident updates, PDF bulletin. Each will be added under `/api/v1/` and announced in `docs/API.md`; mock endpoints must match the shapes you propose in `web/src/api/CONTRACT_REQUESTS.md`.
+## 8. Backend: accounts now exist (built 2026-12-11); a few gaps remain
+Built under `/api/v1/auth/*` and `/api/v1/admin/*`: `POST /auth/register`, `GET /auth/confirm?token=`, `POST /auth/forgot`, `POST /auth/reset`, `GET /auth/me`, `POST /auth/logout`, `PUT /auth/me/prefs`, `GET/POST /admin/users`, `PATCH /admin/users/{username}` (authority only). Login stays `POST /api/login` (423 when an account is locked after 8 wrong passwords, 429 when rate-limited). Citizens can now `POST /api/v1/reports` (5 per day, they see only their own reports). Generate types from `/openapi.json`; do not hand-write them.
+Still missing (use the typed mock adapter and list shapes in `web/src/api/CONTRACT_REQUESTS.md`): web push subscription, live incident updates (SSE or polling), PDF bulletin, a "my subscriptions" list for signed-in users.
 
 ## 9. Milestones
 M0 scaffold, tokens, shell, API client with generated types, auth store, mock adapter. M1 login/register and role routing. M2 landing page (all scenes, fallbacks). M3 public map, bulletin, advice, alerts. M4 officials' incident console, exposure, alert issue flow. M5 reports, patrol, devices, audit. M6 i18n, light theme, accessibility and performance passes. M7 Playwright suites, screenshots, README, handover notes.

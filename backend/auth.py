@@ -83,14 +83,30 @@ CAN_REVIEW = {"official", "authority"}
 
 def verify_credentials(username: str, password: str) -> dict | None:
     user = USERS.get(username)
+    if user is None and _user_lookup is not None:
+        user = _user_lookup(username)               # may raise AccountLocked
     ok = verify_password(password, user["password_hash"] if user else _DUMMY_HASH)
     if not user or not ok:
+        if user is not None and _user_lookup is not None and username not in USERS and hasattr(_user_lookup, "record_failure"):
+            _user_lookup.record_failure(username)
         return None
+    if username not in USERS and _user_lookup is not None and hasattr(_user_lookup, "record_success"):
+        _user_lookup.record_success(username)
     return {"username": username, "role": user["role"]}
 
 
+# Hooks set by accounts.py so this module needs no database: database-backed users and token revocation.
+_user_lookup = None          # (username) -> {"password_hash", "role"} | None, may raise AccountLocked
+_token_rejected = None       # (payload) -> bool; True = revoked, user disabled, or role changed
+
+
+class AccountLocked(Exception):
+    pass
+
+
 def issue_token(username: str, role: str) -> str:
-    payload = {"username": username, "role": role, "issued_at": time.time(), "expires_at": time.time() + TOKEN_TTL_SECONDS}
+    payload = {"username": username, "role": role, "issued_at": time.time(), "expires_at": time.time() + TOKEN_TTL_SECONDS,
+               "sid": os.urandom(12).hex()}
     body = base64.urlsafe_b64encode(json.dumps(payload).encode()).decode()
     signature = hmac.new(AUTH_SECRET, body.encode(), hashlib.sha256).hexdigest()
     return f"{body}.{signature}"
@@ -109,5 +125,7 @@ def verify_token(token: str) -> dict | None:
     except (ValueError, json.JSONDecodeError):
         return None
     if payload.get("expires_at", 0) < time.time():
+        return None
+    if _token_rejected is not None and _token_rejected(payload):
         return None
     return payload

@@ -29,3 +29,19 @@ Every response that can be stale, sample or a backtest carries a `warnings` list
 
 ## Errors
 `401` sign in, `403` wrong role, `404` unknown id, `410` expired, `409` already done, `422` bad input, `429` rate limited, `503` data not published.
+
+
+## Accounts (added 2026-12-11)
+| Method and path | Who | Notes |
+|---|---|---|
+| POST `/api/v1/auth/register` | anyone | `{username, email, password}`; always a `citizen`; 201 `{username, status, email_confirmation_required}`; 409 duplicate; 422 weak password. Email confirmation is required only when SMTP is configured |
+| GET `/api/v1/auth/confirm?token=` | anyone | activates the account; single use; 404 if invalid or expired |
+| POST `/api/v1/auth/forgot` | anyone | `{email}`; always 202 with the same text |
+| POST `/api/v1/auth/reset` | anyone | `{token, password}`; single use, 1 hour; 400 invalid, 422 weak password |
+| GET `/api/v1/auth/me` | signed in | profile, role, preferences, session expiry |
+| POST `/api/v1/auth/logout` | signed in | revokes this session |
+| PUT `/api/v1/auth/me/prefs` | signed in (not built-in demo users) | `{districts: [...], language: "en"\|"hi"}` |
+| GET/POST `/api/v1/admin/users`, PATCH `/api/v1/admin/users/{username}` | authority | create with a role; change role or disable; cannot change yourself or remove the last authority; role or status changes invalidate that user's tokens |
+| POST `/api/login` | anyone | unchanged; also 423 when locked (8 wrong passwords, 15 minutes) |
+| POST `/api/v1/reports` | field_staff, official, authority, **citizen** | citizens: 5 per day; `GET /api/v1/reports` returns a citizen only their own |
+Migration 0006 creates `users`, `user_tokens`, `revoked_sessions`.

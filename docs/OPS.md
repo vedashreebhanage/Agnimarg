@@ -19,6 +19,6 @@ Do a restore drill on a scratch database before you rely on it. Keep backups off
 ## Known gaps (honest list)
 - Audit chain detects edits and deletions but not truncation of the newest entries; periodically copy `verify` output (entry count + last hash) elsewhere.
 - Metrics are per-process counters; use one worker or scrape each.
-- Tokens are bearer tokens without server-side revocation; shorten their lifetime or add a deny-list before wide rollout.
+- Tokens are bearer tokens (2 hours). Logout, disabling a user and role changes now revoke them server-side; the built-in demo users are not revocable except by logout.
 - No automated vulnerability scan of the container image; CI runs pip-audit on the Python dependencies only.
 - Rate limits are in memory (per process); put Redis-backed limits in front for multi-worker.
