@@ -41,7 +41,17 @@ def test_production_refuses_demo_users_unless_acknowledged(monkeypatch):
     with pytest.raises(RuntimeError, match="Demo users"):
         config_guard.enforce()
     monkeypatch.setenv("AGNIMARG_ALLOW_DEMO_USERS", "1")
+    monkeypatch.setenv("DATABASE_URL", "postgresql+psycopg://u:p@h/d")
     config_guard.enforce()
+
+
+def test_production_requires_a_database(monkeypatch):
+    monkeypatch.setenv("AGNIMARG_ENV", "production")
+    monkeypatch.setenv("AGNIMARG_ALLOW_DEMO_USERS", "1")
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    _defaults(monkeypatch, signing=False, auth_secret=False)
+    with pytest.raises(RuntimeError, match="DATABASE_URL"):
+        config_guard.enforce()
 
 
 def test_production_requires_login_for_simulate(monkeypatch):

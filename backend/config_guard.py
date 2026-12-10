@@ -22,6 +22,8 @@ def problems() -> list[str]:
     if auth.USING_DEMO_USERS and os.environ.get("AGNIMARG_ALLOW_DEMO_USERS") != "1":
         found.append("Demo users with public passwords are enabled. Set AGNIMARG_USERS_FILE to a real user list, or set "
                      "AGNIMARG_ALLOW_DEMO_USERS=1 to accept the risk knowingly.")
+    if is_production() and not os.environ.get("DATABASE_URL"):
+        found.append("DATABASE_URL is not set: production must use PostgreSQL, not the local SQLite demo files.")
     return found
 
 

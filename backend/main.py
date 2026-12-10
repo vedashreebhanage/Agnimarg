@@ -35,6 +35,7 @@ import risk_grid
 import sentinel
 import simulations
 import weather as weather_mod
+import hardening
 import incidents_api
 import notify_api
 import web_api
@@ -44,6 +45,7 @@ logger = logging.getLogger("agnimarg")
 
 app = FastAPI(title="AGNIMARG Prototype API")
 app.add_middleware(RateLimitMiddleware)
+app.add_middleware(hardening.HardeningMiddleware)   # outermost: wraps every response, including rate-limit 429s
 
 # Fine for this demo (falls back to a fixed, publicly-known key) — but a real
 # deployment must set these, or every payload signature / session token is
@@ -303,6 +305,20 @@ def get_audit_log(authorization: str | None = Header(default=None)):
     if identity["role"] != "authority":
         raise HTTPException(status_code=403, detail="Only an authority-role user can read the audit log.")
     return {"entries": audit.all_entries()}
+
+
+@app.get("/api/audit-log/verify")
+def verify_audit_log(authorization: str | None = Header(default=None)):
+    """Authority-only: recompute the audit log's hash chain. ok=false means an entry was edited or removed."""
+    identity = _require_auth(authorization)
+    if identity["role"] != "authority":
+        raise HTTPException(status_code=403, detail="Only an authority-role user can verify the audit log.")
+    return audit.verify_chain()
+
+
+@app.get("/api/metrics")
+def metrics(authorization: str | None = Header(default=None)):
+    return hardening.metrics_response(authorization)
 
 
 # Website API (docs/WEBSITE.md). The prototype routes above are unchanged.
