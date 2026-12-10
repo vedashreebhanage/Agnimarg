@@ -1,6 +1,6 @@
 # Training on Google Colab (T4 GPU)
 
-1. Copy the feature tables (the per-season parquet files, about 1 GB, not in git) to Google Drive: `MyDrive/agnimarg/tables`.
+Use `notebooks/colab_full_pipeline.ipynb` (rebuilds everything from public data, then trains). The older `colab_train.ipynb` only experiments on tables you already have.
 2. Open `notebooks/colab_train.ipynb` in Colab, choose Runtime > T4 GPU, run top to bottom.
 3. The notebook trains a small neural network and prints PR-AUC on the 2024-2026 test seasons next to LightGBM's 0.028.
 4. Only a clear improvement justifies adding it to `ml/train.py`. Anything added must pass `ml/calibration.compare` and `ml/ablation.py` first.
