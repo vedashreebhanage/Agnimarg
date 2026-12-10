@@ -96,3 +96,27 @@ alerts = Table(
     Column("created_at", Float, nullable=False),
     Column("delivery", _JSON, nullable=False),        # per-channel results
 )
+
+devices = Table(
+    "devices", metadata,
+    Column("id", Text, primary_key=True),
+    Column("name", Text, nullable=False),
+    Column("region", Text, nullable=False),
+    Column("lat", Float, nullable=False),
+    Column("lon", Float, nullable=False),
+    Column("key_hash", Text, nullable=False),          # sha256 of the device key; the key itself is shown once
+    Column("active", Integer, nullable=False, server_default="1"),
+    Column("created_by", Text, nullable=False),
+    Column("created_at", Float, nullable=False),
+)
+
+sensor_readings = Table(
+    "sensor_readings", metadata,
+    Column("id", _BIGPK, primary_key=True, autoincrement=True),
+    Column("device_id", Text, nullable=False),
+    Column("ts", Float, nullable=False),
+    Column("temp_c", Float),
+    Column("humidity_pct", Float),
+    Column("smoke_ppm", Float),
+    Column("received_at", Float, nullable=False),
+)

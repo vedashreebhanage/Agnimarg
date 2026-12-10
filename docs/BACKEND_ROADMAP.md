@@ -90,6 +90,19 @@ G. Trust
 
 Order: 0 -> 1 -> 2 -> 3 and 4 in parallel -> 5 -> 6 (waits for the frontend) -> 7.
 
+### Status at 2026-12-10 (what is built and tested versus what is still open)
+
+| Phase | Built and tested here | Still open (not done) |
+|---|---|---|
+| 0 | Docker files, compose, Alembic, health, CI jobs | Image build and `docker compose up` not run on this laptop (Docker Desktop was off); you run them |
+| 1 | PostGIS schema (0002), SQL-backed audit/reports/simulations, registry, loader, spatial queries; PostGIS gate tests | Gate tests run only in CI or when you set `AGNIMARG_TEST_DATABASE_URL`; the full-state p95 timing needs the real tables |
+| 2 | Incident engine, FIRMS NRT parser, 7-day weather danger index, incident API (migration 0003) | Live feature builder sharing code with training, train/serve parity, daily job and model registry (needs the real tables and a forecast-weather choice) |
+| 3 | Calibration toolkit with tests, risk bands, Colab notebook | Nothing run on real data: ablation, calibration comparison, multi-day horizon, imagery models, spread baseline |
+| 4 | Exposure analysis (cones, villages, advice, nearest safe shelter) | Statewide road graph, engine benchmark, vehicle profiles, verified shelter registry (docs/ROUTING.md) |
+| 5 | CAP 1.2, email/webhook/Telegram, double opt-in, SSRF guard, Atom feed, bulletin, burning advice (migration 0004) | Web push, PDF bulletins, trek advisory, post-fire burnt-area report, exports; no real SMTP/Telegram send was tried |
+| 6 | Headers, body cap, request ids, metrics, audit verify, production guards, pip-audit job | OIDC login (after the frontend), jurisdiction rules, key rotation, Redis rate limits, load test, backup restore drill |
+| 7 | Device registry and ingest, fire-signal rule, review queue (migration 0005) | MQTT, simulator, corroboration with satellite detections |
+
 ## 6. Open questions for the team
 1. Which states after Uttarakhand, and in what order?
 2. Who can provide verified shelter lists and range/beat boundaries (Forest Department, SDMA)?

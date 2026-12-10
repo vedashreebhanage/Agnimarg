@@ -38,6 +38,7 @@ import weather as weather_mod
 import hardening
 import incidents_api
 import notify_api
+import sensors_api
 import web_api
 from ratelimit import RateLimitMiddleware
 
@@ -325,6 +326,7 @@ def metrics(authorization: str | None = Header(default=None)):
 app.include_router(web_api.router)
 app.include_router(incidents_api.router)
 app.include_router(notify_api.router)
+app.include_router(sensors_api.router)
 
 # The new website is served at "/"; the prototype's one-page demo now lives at "/demo/".
 app.mount("/", StaticFiles(directory=os.path.join(os.path.dirname(__file__), "..", "frontend"), html=True), name="frontend")
