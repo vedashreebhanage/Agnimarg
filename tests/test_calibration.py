@@ -1,7 +1,13 @@
-import numpy as np
+import os
+import sys
+
 import pytest
 
-from ml import calibration as C
+np = pytest.importorskip("numpy")
+pytest.importorskip("sklearn")              # the web CI job installs only requirements.txt; the ml job runs these
+
+sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
+from ml import calibration as C  # noqa: E402
 
 
 def make(n, base, strength, seed):
