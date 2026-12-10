@@ -51,3 +51,20 @@ simulations = Table(
     Column("approved_by", Text),
     Column("approved_at", Float),
 )
+
+incidents = Table(
+    "incidents", metadata,
+    Column("id", Text, primary_key=True),
+    Column("region", Text, nullable=False),
+    Column("status", Text, nullable=False, server_default="new"),   # new | verified | contained | closed | dismissed
+    Column("first_seen", Float, nullable=False),
+    Column("last_seen", Float, nullable=False),
+    Column("lat", Float, nullable=False),
+    Column("lon", Float, nullable=False),
+    Column("district", Text),
+    Column("n_detections", Integer, nullable=False),
+    Column("max_frp", Float),
+    Column("detections", _JSON, nullable=False),
+    Column("timeline", _JSON, nullable=False),      # status changes and who made them
+    Column("updated_at", Float, nullable=False),
+)

@@ -183,3 +183,20 @@ def test_concurrent_approvals_only_one_wins(pg):
     [t.start() for t in threads]
     [t.join() for t in threads]
     assert results.count("ok") == 1 and results.count("already_approved") == 5
+
+
+def test_incidents_roundtrip_on_postgres(pg):
+    import incident_store
+    import incidents
+    now = time.time()
+    dets = [{"lat": 30.0, "lon": 79.0, "ts": now, "satellite": "N", "frp_mw": 3.0, "in_forest": True, "district": "Chamoli"}]
+    res = incidents.ingest(dets, [], "uttarakhand", now)
+    incident_store.save_many("ignored", res["changed"])
+    got = incident_store.open_incidents("ignored", "uttarakhand")
+    assert len(got) == 1 and got[0]["detections"][0]["lat"] == 30.0 and got[0]["timeline"][0]["event"] == "created"
+    incidents.transition(got[0], "verified", "officer", "ok", now + 60)
+    incident_store.save_many("ignored", [got[0]])
+    assert incident_store.get("ignored", got[0]["id"])["status"] == "verified"
+    with pytest.raises((IntegrityError, DataError)):
+        with pg[0].begin() as c:
+            c.execute(text("UPDATE incidents SET status = 'bogus'"))

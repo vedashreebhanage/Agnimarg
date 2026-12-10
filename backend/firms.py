@@ -56,3 +56,23 @@ def parse_firms_csv(csv_text: str) -> list:
         except (KeyError, ValueError):
             continue  # skip malformed rows rather than fail the whole feed
     return hotspots
+
+
+def parse_nrt_csv(csv_text: str) -> list:
+    """FIRMS VIIRS CSV -> detections for the incident engine: {lat, lon, ts (epoch s, UTC), satellite, frp_mw, confidence}.
+    Low-confidence detections and malformed rows are dropped. Pure function."""
+    from datetime import datetime, timezone
+    out = []
+    for row in csv.DictReader(io.StringIO(csv_text)):
+        try:
+            conf = (row.get("confidence") or "").strip().lower()[:1]
+            if conf == "l":
+                continue
+            hhmm = str(row["acq_time"]).zfill(4)
+            ts = datetime.strptime(f"{row['acq_date']} {hhmm}", "%Y-%m-%d %H%M").replace(tzinfo=timezone.utc).timestamp()
+            out.append({"lat": float(row["latitude"]), "lon": float(row["longitude"]), "ts": ts,
+                        "satellite": row.get("satellite") or "unknown", "confidence": conf or None,
+                        "frp_mw": float(row["frp"]) if row.get("frp") else None})
+        except (KeyError, ValueError):
+            continue
+    return out

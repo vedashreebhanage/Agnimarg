@@ -132,7 +132,8 @@ def test_core_schema_sql_has_every_spatial_table_and_index(monkeypatch):
 def test_models_match_migration_column_names():
     """Every column in backend/models.py appears in the migration SQL for the same table."""
     import re
-    src = open(os.path.join(ROOT, "migrations", "versions", "0002_core_schema.py"), encoding="utf-8").read()
+    import glob
+    src = "".join(open(f, encoding="utf-8").read() for f in sorted(glob.glob(os.path.join(ROOT, "migrations", "versions", "*.py"))))
     for table in models.metadata.sorted_tables:
         block = re.search(rf"CREATE TABLE {table.name} \((.*?)\)\"\"\"", src, re.S)
         assert block, table.name
