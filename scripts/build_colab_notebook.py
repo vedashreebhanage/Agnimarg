@@ -21,7 +21,7 @@ Run the cells **top to bottom**. It rebuilds the teammate's pipeline from public
 
 **Before you start**
 1. Runtime > Change runtime type > pick **High-RAM** (a T4 GPU is fine but this tabular model runs on the CPU; the RAM is what matters).
-2. Put the two NASA fire files in Drive at `MyDrive/agnimarg/`: `DL_FIRE_SV-C2_811649.zip` and `DL_FIRE_J1V-C2_811647.zip`.
+2. Have the two NASA fire files ready on your laptop (`DL_FIRE_SV-C2_811649.zip` and `DL_FIRE_J1V-C2_811647.zip`). The first cell shows an upload button for them and saves them into a Drive folder it creates.
 3. Create a **free** Copernicus account at https://cds.climate.copernicus.eu , open the ERA5-Land dataset page and accept its licence, then copy your personal access token from your profile page. In Colab, click the key icon (Secrets) on the left, add a secret named `CDSAPI_KEY` with that token, and switch on "Notebook access". Never paste the token into a cell.
 
 **It can be stopped and restarted**: finished stages are saved to Drive and skipped next time. First run takes a few hours, mostly the weather download queue at Copernicus.
@@ -33,8 +33,16 @@ drive.mount('/content/drive')
 DRIVE = '/content/drive/MyDrive/agnimarg'
 os.makedirs(DRIVE, exist_ok=True)
 REPO = '/content/agnimarg_backend'
-for z in ('DL_FIRE_SV-C2_811649.zip', 'DL_FIRE_J1V-C2_811647.zip'):
-    assert os.path.exists(f'{DRIVE}/{z}'), f'Missing {z} in {DRIVE}. Upload it from your laptop first.'
+NEEDED = ('DL_FIRE_SV-C2_811649.zip', 'DL_FIRE_J1V-C2_811647.zip')
+missing = [z for z in NEEDED if not os.path.exists(f'{DRIVE}/{z}')]
+if missing:
+    from google.colab import files
+    print('Click "Choose files" and select these from C:\\Soham\\college work\\agnimarg_colab_upload\\ :', missing)
+    for name, data in files.upload().items():          # saved straight into your Drive folder, so this happens only once
+        if name in NEEDED:
+            open(f'{DRIVE}/{name}', 'wb').write(data)
+    still = [z for z in NEEDED if not os.path.exists(f'{DRIVE}/{z}')]
+    assert not still, f'Still missing: {still}. Run this cell again and pick both files.'
 
 def run(cmd, cwd=REPO, env=None):
     print('$', cmd, flush=True)
