@@ -58,7 +58,7 @@ def top_risk_cells(region: str, district: str | None, top: int = 20) -> list[dic
               WHERE r.code = :code ORDER BY rr.live DESC, rr.forecast_date DESC, rr.id DESC LIMIT 1)
             SELECT k.cell_id, k.probability, ST_X(k.centre) AS lon, ST_Y(k.centre) AS lat, a.name AS district
             FROM risk_cells k JOIN run ON run.id = k.run_id LEFT JOIN admin_units a ON a.id = k.district_id
-            WHERE (:district IS NULL OR a.name = :district)
+            WHERE (CAST(:district AS text) IS NULL OR a.name = CAST(:district AS text))
             ORDER BY k.probability DESC, k.cell_id LIMIT :top"""),
             {"code": region, "district": district, "top": top}).all()
     return [{"cell_id": r.cell_id, "probability": float(r.probability), "lon": r.lon, "lat": r.lat, "district": r.district}
