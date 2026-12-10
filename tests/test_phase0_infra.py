@@ -87,8 +87,11 @@ def test_health_stays_up_when_database_is_down(monkeypatch):
 # ---- migrations: SQL is generated, nothing is executed
 def test_single_linear_migration_history():
     script = ScriptDirectory.from_config(_alembic_cfg())
-    assert script.get_heads() == ["0001"]
-    assert [r.revision for r in script.walk_revisions()] == ["0001"]
+    assert len(script.get_heads()) == 1                      # no branches
+    revs = list(script.walk_revisions())                    # newest first
+    assert revs[-1].down_revision is None                   # one root
+    for newer, older in zip(revs, revs[1:]):
+        assert newer.down_revision == older.revision        # a straight line
 
 
 def test_upgrade_sql_enables_postgis_and_creates_meta_table(monkeypatch):

@@ -20,6 +20,8 @@ from pydantic import BaseModel
 
 import audit
 import auth
+import geo_db
+import registry
 import reports
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
@@ -143,6 +145,43 @@ def history(district: str | None = None):
         raise HTTPException(404, "Unknown district, or no fires recorded there.")
     return {"district": district, "unit": h["unit"], "seasons": h["seasons"], "partial_seasons": h["partial_seasons"],
             "by_season": h["by_district_season"][district]}
+
+
+# ---------------------------------------------------------------- regions (state -> district)
+
+def _ready_region(code: str) -> dict:
+    r = registry.get(code)
+    if r is None:
+        raise HTTPException(404, "Unknown region.")
+    if r["status"] != "ready":
+        raise HTTPException(409, f"{r['name']} is {r['status']}: its data has not been loaded yet.")
+    return r
+
+
+@router.get("/regions")
+def list_regions():
+    return {"regions": [{k: r[k] for k in ("code", "name", "iso", "status")} for r in registry.regions()]}
+
+
+@router.get("/regions/{code}/districts")
+def region_districts(code: str):
+    r = _ready_region(code)
+    gj = _load("districts")
+    items = sorted(({"name": f["properties"]["district"], "division": f["properties"].get("division")} for f in gj["features"]),
+                   key=lambda d: d["name"])
+    return {"region": r["code"], "districts": items}
+
+
+@router.get("/regions/{code}/locate")
+def region_locate(code: str, lat: float, lon: float):
+    """Which district is this point in? Uses PostGIS when a database is configured, else the published outlines."""
+    _ready_region(code)
+    if not (-90 <= lat <= 90 and -180 <= lon <= 180):
+        raise HTTPException(422, "Latitude or longitude out of range.")
+    name = geo_db.district_at(code, lon, lat) if geo_db.available() else district_at(lon, lat, _load("districts"))
+    if name is None:
+        raise HTTPException(404, "That point is outside the districts of this region.")
+    return {"region": code, "district": name, "engine": "postgis" if geo_db.available() else "python"}
 
 
 # ---------------------------------------------------------------- forecast and patrol list

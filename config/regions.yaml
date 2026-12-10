@@ -1,0 +1,11 @@
+# Region registry: the states the system knows about. A region becomes "ready" when its data is published and loaded.
+# Adding a state = one config file like config/uttarakhand.yaml + one entry here + loading its data.
+regions:
+  - {code: uttarakhand,     name: Uttarakhand,     iso: IN-UT, status: ready,   config: config/uttarakhand.yaml}
+  # Candidates, ordered by satellite fire counts in docs/MODEL.md (VIIRS, Feb-Jun 2017-2026, crop burning not masked).
+  # Himachal Pradesh is a suggestion (similar Himalayan pine forest), not from that table.
+  - {code: madhya_pradesh,  name: Madhya Pradesh,  iso: IN-MP, status: planned}
+  - {code: odisha,          name: Odisha,          iso: IN-OR, status: planned}
+  - {code: maharashtra,     name: Maharashtra,     iso: IN-MH, status: planned}
+  - {code: chhattisgarh,    name: Chhattisgarh,    iso: IN-CT, status: planned}
+  - {code: himachal_pradesh, name: Himachal Pradesh, iso: IN-HP, status: planned}

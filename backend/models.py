@@ -1,0 +1,53 @@
+"""Table definitions shared by SQLite (no DATABASE_URL: local demo) and PostgreSQL (DATABASE_URL set).
+
+The PostgreSQL copies of these tables are created by Alembic (migrations/versions/0002_core_schema.py); a CI test
+checks the two stay in step. Spatial tables (districts, cells, ...) are PostGIS-only and live in the migration."""
+from sqlalchemy import BigInteger, Column, Float, Integer, JSON, MetaData, Table, Text
+from sqlalchemy.dialects.postgresql import JSONB
+
+metadata = MetaData()
+_JSON = JSON().with_variant(JSONB(), "postgresql")
+_BIGPK = BigInteger().with_variant(Integer(), "sqlite")   # SQLite only auto-increments INTEGER primary keys
+
+audit_log = Table(
+    "audit_log", metadata,
+    Column("seq", _BIGPK, primary_key=True, autoincrement=True),
+    Column("timestamp", Float, nullable=False),
+    Column("actor", Text, nullable=False),
+    Column("action", Text, nullable=False),
+    Column("details", _JSON, nullable=False),
+    Column("prev_hash", Text),          # hash chain (Phase 6): hash of the previous entry
+    Column("entry_hash", Text),         # hash of this entry
+)
+
+field_reports = Table(
+    "field_reports", metadata,
+    Column("id", _BIGPK, primary_key=True, autoincrement=True),
+    Column("created_at", Float, nullable=False),
+    Column("reporter", Text, nullable=False),
+    Column("role", Text, nullable=False),
+    Column("fire_time", Text, nullable=False),       # local time (IST), ISO format
+    Column("lat", Float, nullable=False),
+    Column("lon", Float, nullable=False),
+    Column("district", Text, nullable=False),
+    Column("size_class", Text, nullable=False),
+    Column("detection_ref", Text),
+    Column("detection_verdict", Text),
+    Column("note", Text, nullable=False, server_default=""),
+    Column("photo_file", Text),
+    Column("status", Text, nullable=False, server_default="new"),
+    Column("reviewed_by", Text),
+    Column("reviewed_at", Float),
+    Column("review_note", Text),
+)
+
+simulations = Table(
+    "simulations", metadata,
+    Column("id", Text, primary_key=True),
+    Column("created_by", Text, nullable=False),
+    Column("created_at", Float, nullable=False),
+    Column("signed", _JSON, nullable=False),
+    Column("result", _JSON, nullable=False),
+    Column("approved_by", Text),
+    Column("approved_at", Float),
+)
