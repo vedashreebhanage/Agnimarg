@@ -1,187 +1,79 @@
-# CLAUDE.md — instructions for Claude Code working on Agnimarg
+# CLAUDE.md — AGNIMARG: read this first
 
-Read this whole file before doing anything in this repository.
+AGNIMARG is a wildfire risk, incident-response and evacuation-support platform for Indian forests (pilot: Uttarakhand). Software only; a ground-sensor
+pilot is optional and has a data contract ready (`docs/HARDWARE_CONTRACT.md`). Primary users: forest department staff and district administration;
+citizens get free-channel alerts and advice. It is decision support, never a replacement for official orders, and every screen and API says so.
 
-## 1. What this project is
+Team: Soham (backend, infrastructure, ML pipeline), Vedashree (data and the first ML model), a friend (ML fine-tuning, branch `ml/fine-tuning`),
+and the frontend (a separate `web/` app, see `docs/FRONTEND_PLAN_V2.md`).
 
-Agnimarg (also written AgniMark) is a wildfire risk, spread-prediction and evacuation-support
-platform focused on India. Website first; mobile app later. Heavy on satellite imagery,
-geospatial data, ML and large-scale data processing. Software only for now — a ground-sensor
-pilot is deferred until the team meets.
+## 1. Where the project stands (updated 2026-12-11)
 
-Owner: Ayush More (first-year B.Tech CS (IoT), VIT Pune). He is a beginner with large ML
-pipelines. **Define every piece of jargon the first time it appears**, and explain the purpose
-of any action when asked.
+| Area | State |
+|---|---|
+| Data and model | Uttarakhand 1 km grid, VIIRS fire labels (2018-2026), ERA5-Land weather, terrain, land cover, roads, population. LightGBM (+ XGBoost, logistic, climatology and heuristic baselines), isotonic calibration. Version v20261205-1959: PR-AUC 0.028 (about 20x chance), 30% of fires in the day's top 5% of cells, 2024-2026 held out. |
+| Known model limits | Strongest feature is "fires nearby in the last 7 days" (persistence). Calibrated on one quiet season. Trained on ERA5 but live use has no forecast-weather source chosen yet. Labels are satellite detections only. Not yet wired into evacuation routing. |
+| Backend (done, tested) | FastAPI service: signed threat payloads, per-simulation approval, hash-chained audit log, PostGIS schema + Alembic migrations 0001-0005, region registry (state > district), incident engine (cluster, verify, lifecycle), 7-day fire-weather danger, exposure analysis (villages in downwind cones, nearest safe shelter), officer-approved alerts (CAP 1.2, email, signed webhooks, Telegram, Atom), daily bulletin, burning advice, field reports with photos, sensor device contract, security headers, rate limits, metrics. |
+| Tests | 311 pass, 16 skipped locally; GitHub CI has web, ML, Docker and dependency-audit jobs, including real-PostGIS tests. |
+| Not done | Real-data ablation and calibration comparison; forecast-weather choice and train/serve parity; statewide road graph and routing-engine benchmark (road routing is Nainital only); web push, PDF bulletins, trek advisory; OIDC login and user management; the new frontend. Full list: `docs/BACKEND_ROADMAP.md` (status table). |
+| Data location | Raw data and trained models are NOT in git. The model is rebuilt on Google Colab with `notebooks/colab_full_pipeline.ipynb` (see `docs/COLAB.md`). |
 
-Stakes are high: no mistakes in data, training, testing or the repository.
+## 2. Architecture in one page
 
-Full context lives in:
-- `docs/PROBLEM_STATEMENT.md` — the approved problem, users, solution layers, data table, risks.
-- `docs/MODEL.md` — model choices, quality bars, known limits.
-- `docs/research/RESEARCH.md` — analysed papers (E1–E8).
-- `docs/research/INDIA_PROBLEM.md` — India fire facts, causes, systems, datasets, with sources.
-- `docs/research/STAGE1_FINDINGS.md` — gaps, options, ML-vs-DL evidence, verification backlog.
+- `backend/` FastAPI app (`main.py` prototype routes, `web_api.py`, `incidents_api.py`, `notify_api.py`, `sensors_api.py` under `/api/v1`). Storage goes
+  through `store.py`: SQLite files for the local demo, PostgreSQL/PostGIS when `DATABASE_URL` is set. Tables: `models.py`; PostGIS-only spatial tables live in `migrations/`.
+- `ml/` model pipeline (labels, features, table, train, ablation, calibration). `imagery/` grid, terrain, districts. `integration/` publishes model output and map files for the web layer.
+- `frontend/` is the old Leaflet prototype served at `/`; the new app is built separately in `web/` and talks to `/api/v1`.
+- `config/` one YAML per region plus `regions.yaml` (registry). Adding a state = one config file + one registry entry + loading its data.
+- `docs/` API.md, DEVELOPMENT.md, OPS.md, ROUTING.md, COLAB.md, MODEL.md, BACKEND_ROADMAP.md, HARDWARE_CONTRACT.md, research/.
 
-## 2. Consent rule (highest priority)
+Run it (details in `docs/DEVELOPMENT.md`): `docker compose up --build`, then `python -m alembic upgrade head`, then `python scripts/load_to_postgis.py uttarakhand`; tests: `pytest tests -q`.
+API on http://127.0.0.1:8742 (db 5433, redis 6380). Demo logins exist only without `AGNIMARG_USERS_FILE`; production refuses to start with demo secrets.
 
-**Never add, edit, delete or reorganise anything — files, folders, code, docs, research entries,
-task lists, branches — without Ayush's explicit approval.**
+## 3. Decisions already taken
+- Free tier only for now: web push, Telegram, email, RSS/Atom, webhooks, CAP feed. No SMS, IVR or WhatsApp Business (they need registered senders).
+- PostgreSQL + PostGIS for data; Redis for cache; Docker Compose (Kubernetes only if real load appears); heavy imagery work runs as batch jobs on Colab, not in the API.
+- Alerts reach the public only after an official approves them. Satellite detections stay hidden from citizens until an officer verifies the incident.
+- Crop and built-up burning are filtered from incidents; labels exclude them too.
+- Trees (LightGBM) for tabular risk; neural networks only for imagery or space-time grids, and only if they beat LightGBM on held-out years.
+- Do NOT build a "will I burn today" style feature for villagers. Advice must be useful and calm (burning advice, bulletins, alerts approved by officials).
 
-- Always PROPOSE first: show exactly what will change (file paths, and diffs or full content),
-  then wait for the word "approved".
-- This applies to every file in the repo, including this one.
-- If a request is ambiguous, state your assumptions or ask one clarifying question before acting.
+## 4. Rules (keep these)
 
-## 3. Git rules
+Honesty
+- Never present synthetic data as real: SAMPLE banners, `risk_source`, `live` flags and warnings must stay visible in the UI and API.
+- State what is unverified. Shelters are candidates until verified. The threat cones are a wind-and-risk wedge, not a fire-spread simulation.
+- Never guess a source's contents; say so if it cannot be read.
 
-- Repository: https://github.com/vedashreebhanage/Agnimarg (moved from SlothDevelopers/agniMarg
-  on 2026-11-20). Work on its only branch, **`main`**. Never push to the old SlothDevelopers repo.
-- Before any commit, show the staged diff and the commit message and wait for approval.
-- Author and committer must be **only** vedashree bhanage `<vedbhanage@gmail.com>`.
-  - **No** `Co-Authored-By: Claude` trailer, **no** Claude session link, **no** "Generated with
-    Claude Code" line — in commits or in pull request descriptions.
-  - Check with `git config user.name` / `git config user.email` before the first commit.
-- Never force-push, rebase shared history, or delete branches without explicit approval.
-- Never commit large data files (rasters, CSV dumps, model weights) — keep them out of git
-  (`.gitignore`) and record them in a data manifest instead.
-- Never commit secrets (FIRMS MAP_KEY, Copernicus CDS API key). Keep them in a git-ignored `.env`.
+ML
+- Split by region AND year, never randomly. Test seasons are scored once and never used to choose anything. Report calibration (reliability, Brier, ECE) next to PR-AUC.
+- Check for leakage, contamination, class imbalance, wrong metrics, unrecorded seeds and library versions. Fix and record seeds.
+- Never train on satellite hotspots alone as ground truth; mask crop and industrial burning.
+- A new model ships only if it beats the current one on held-out years with confidence ranges.
 
-## 4. Where the project stands (as of 2026-11-09)
+Data and secrets
+- Data files, model weights and keys never go into git; record data in `data/manifest.csv` with URL, licence, date and SHA-256, and attribution text in `data/LICENCES.md`.
+- Keys (FIRMS MAP_KEY, Copernicus CDS key, SMTP, Telegram) live in a git-ignored `.env` or Colab Secrets. Never ask for them in chat. Never create accounts for a person.
+- Downloaded files are untrusted: never execute anything that came from a download. Verify checksums.
 
-| Stage | Description | Status |
-|-------|-------------|--------|
-| 1 | Research, gaps, challenges | Done (docs/research/) |
-| 2 | Problem statement and solution definition | Done (docs/PROBLEM_STATEMENT.md) |
-| 3 | Feasibility analysis; innovate on overcoming challenges | **Next** |
-| 4 | Extract all datasets (pilot region first) | In progress: Uttarakhand data downloaded and in the manifest except ERA5-Land (downloading) and fuel data |
-| 5 | Model document: training, model choice, pros/cons, how it helps | In progress: docs/MODEL.md |
-| 6 | Repository build-out | Partly done: software prototype on `main` (Sept 2026), see `BUILD_PLAN.md` |
+Security
+- Parameterised SQL only. Webhooks: https, public addresses only, never follow redirects. Never log tokens or query strings. Keep the audit log append-only.
 
-Rule from the project: research must be complete before design, and a written plan must exist
-before implementation. Do not skip ahead.
+Git and process
+- Branches: `main` stays working; backend work on `backend/soham`; ML fine-tuning on `ml/fine-tuning`; frontend on its own branch. Open a pull request for anything large once the team agrees; at minimum all tests must pass first.
+- Commit under your own name and email. No `Co-Authored-By: Claude` trailer, no Claude session link, no "Generated with Claude Code" line in commits or PR text.
+- Never force-push, rewrite shared history, or delete branches without the team's explicit say-so.
+- Ask before irreversible or outward-facing actions (publishing, deleting, spending money, changing someone else's files). For routine work, just do it and say what changed.
+- Define jargon the first time it appears; the team includes beginners at large ML pipelines.
 
-### Decisions already made (stage 2)
-- Primary users: forest department staff and district administration; villagers receive warnings.
-- Build order: Risk → Detection → Spread → Exposure → Evacuation routing → Digital twin.
-- ML first (gradient-boosted trees for tabular data); digital twin is research only.
-- Validated spread forecasting is research only; the software uses precautionary threat zones.
-- Exposure and evacuation are in the software now, based on threat zones, labelled decision support.
-- Coverage: Uttarakhand first; a second region only after it works end to end.
-- Website on localhost first; hosting and PostGIS afterwards.
-- Model decisions: `docs/MODEL.md`.
+## 5. Working style
+- Before delivering: re-verify numbers, code and citations; list what you are least sure about; run the tests.
+- Be direct. Challenge weak ideas, including the team's. Prefer small, verified steps over big unchecked ones.
+- When a result looks too good, assume a leak until shown otherwise.
 
-### Open decisions (ask Ayush; do not decide)
-1. Second region (Uttarakhand is decided as region 1).
-2. Forecast weather source for the live risk map.
-3. Village warning channel (SMS / WhatsApp / IVR / other).
-4. Whether to request FSI's 2023-24 surface fuel load raster (a draft email was offered).
-5. Threat-zone spread rates and the wording of the evacuation disclaimer.
-
-## 5. First session checklist
-
-Do these in order, proposing each before acting:
-
-1. Run `git status`, `git branch -a` and list the repo tree. Report what already exists — do not
-   change it.
-2. Confirm you are on `main` of vedashreebhanage/Agnimarg.
-3. Propose a folder structure. It must keep these areas strictly separate:
-   - **AI/ML** — models, training, evaluation
-   - **Satellite imagery** — sources, preprocessing, pipelines
-   - **Integration** — how ML and imagery connect, and how both connect to the web app
-   - **Software** — backend, frontend, API
-   - **Hardware** — placeholder only (sensor pilot deferred)
-
-   Note: `backend/` + `frontend/` (the existing prototype) are the Software area. They were not
-   moved into `software/`, because that would break the run command, tests, CI and open PRs.
-
-   Suggested starting point (adapt to what already exists in the repo; propose, don't create):
-   ```
-   docs/
-     PROBLEM_STATEMENT.md
-     research/        (RESEARCH.md, INDIA_PROBLEM.md, STAGE1_FINDINGS.md)
-   ml/                (models, training, evaluation)
-   imagery/           (sources, preprocessing, pipelines)
-   integration/       (ML <-> imagery <-> web app)
-   software/          (backend, frontend, api)
-   hardware/          (README placeholder)
-   data/              (README + manifest only; actual data git-ignored)
-   CLAUDE.md
-   .gitignore
-   ```
-4. After approval, add the docs (PROBLEM_STATEMENT.md and the three research files) and this
-   CLAUDE.md, show the diff, and commit only after approval.
-5. Then start stage 3 (feasibility) by proposing a task list (format in section 7).
-
-## 6. Data plan (stage 4 — do not start without approval)
-
-Licences were checked on 2026-11-09 (details in docs/PROBLEM_STATEMENT.md, section 4).
-Re-verify any licence before publishing anything built on that data.
-
-Usable now: NASA FIRMS (needs Ayush's free MAP_KEY), ERA5-Land (needs Ayush's Copernicus CDS
-account), Copernicus DEM GLO-30, ESA WorldCover, Sentinel-2 L2A, WorldPop, OpenStreetMap.
-Unclear licence: Global Fire Atlas, IMD gridded data, SHRUG village boundaries.
-Avoid for a public product: Bhuvan (restrictive single-user licence).
-
-Rules for downloads:
-- Never create accounts on Ayush's behalf. He creates them; keys go in `.env`, never in chat or git.
-- One folder per source under `data/raw/` (git-ignored). Never modify raw files.
-- Record every file in `data/manifest.csv`: source, URL, licence, download date, SHA-256 checksum.
-- Record each licence's required attribution text in `data/LICENCES.md`.
-- Pilot region only until the full pipeline works. Do not bulk-download Sentinel-2 — fetch per event.
-- Downloaded files are untrusted: never execute anything that came from a download.
-
-## 7. How to work
-
-### Task list (create at the start of every work session)
-1. Research status (what's read, what's pending)
-2. Gaps found in the research
-3. Problem statement and project direction
-4. Requirements and feasibility (data, compute, hardware, skills, risk)
-5. Phases and starting steps
-
-Recheck the list for errors and contradictions before showing it. Show it, wait for approval,
-then apply.
-
-### Research workflow (for every paper or link Ayush provides)
-1. Extract claims, datasets, algorithms, architectures, technologies, metrics, results.
-2. Verify whether results support the claims. Flag weak baselines, small or leaky datasets, missing
-   ablations, unreproducible details, overstated conclusions.
-3. Identify gaps and limitations (the paper's own and ones it misses).
-4. Propose an entry for docs/research/RESEARCH.md in this format, then wait for approval:
-   `Title / link / year | Problem | Data used | Method/algorithm | Tech stack | Results (with
-   metrics) | Verified? | Gaps | Relevance to our project`
-- If a source can't be accessed, say so. Never guess its contents.
-- Tag claims [from paper] or [my inference] ([mine]).
-
-### Quality and verification
-- Before delivering any answer: re-verify facts, numbers, code and citations; state assumptions;
-  list what you are least sure about.
-- For ML work, explicitly check for: data leakage, train/test contamination, class imbalance,
-  spatial and temporal split errors (critical for satellite data), wrong metrics, and
-  non-reproducible seeds or versions.
-- Verify library versions, repository licences and dataset licences before recommending them.
-- If something is uncertain, say so. Never fill gaps with plausible guesses.
-
-### ML rules carried over from the research
-- Gradient-boosted trees for tabular prediction; neural nets only for imagery or space-time grids.
-- Split by region AND by year; never random splits on spatial data.
-- Report calibration (reliability curve, Brier, ECE) alongside AUC.
-- Never train the small-fire model on satellite hotspots alone.
-- Mask agricultural/industrial burning from hotspot labels.
-- Fix and record random seeds and library versions for every experiment.
-
-### Thinking and creativity
-- Be genuinely innovative: propose novel angles, not replications. Label every idea with its
-  feasibility, risk and the evidence behind it.
-- Be direct and honest. Challenge weak ideas, including Ayush's.
-- Be thorough, specific and concise. No generic overviews.
-
-## 8. Verification backlog (unresolved from stages 1–2)
-- Primary sources not read: Kalaranjini et al. 2020 (5.64% detection figure); sources of
-  "95% human-caused"; MoEF&CC Sept 2024 guideline; MoEF&CC–World Bank 2018 report; Kulhandjian
-  (SJSU) full report; the five Indian ML case studies (abstracts only); Di Giuseppe supplement.
-- ScienceDirect paper S0301479723006965 still unidentified (DOI believed 10.1016/j.jenvman.2023.117908).
-- FSI 2023-24 reports (Surface Fuel Load Mapping, Fire Risk Zonation, Burnt Area Assessment) — read
-  them; they could not be fetched from the cloud workspace.
-- Confirm Copernicus DEM GLO-30 India tiles are released; locate the ECMWF fuel dataset; measure
-  OSM road completeness in the pilot region.
+## 6. Open decisions (ask the team; do not decide)
+1. Second region after Uttarakhand (candidates in `config/regions.yaml`).
+2. Forecast-weather source for the live map (Open-Meteo is the candidate; must be backtested against the ERA5-trained features).
+3. Whether to request the Forest Survey of India fuel-load raster.
+4. Wording of the evacuation disclaimer and threat-zone spread rates.
+5. Login provider (OIDC) once the new frontend exists.
