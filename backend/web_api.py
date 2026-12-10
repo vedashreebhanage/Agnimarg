@@ -212,6 +212,12 @@ def forecast(district: str | None = None):
     return doc
 
 
+def _band(p: float) -> str:
+    """Plain-language band for a daily fire chance per 1 km cell (thresholds in percent, see ml/calibration.bands)."""
+    names, edges = ["very low", "low", "moderate", "high", "very high"], (0.5, 1, 2, 5)
+    return names[sum(p * 100 >= e for e in edges)]
+
+
 @router.get("/patrol")
 def patrol(district: str | None = None, top: int = 20):
     """Ranked "patrol here first" list: the highest-risk cells, optionally within one district."""
@@ -228,7 +234,7 @@ def patrol(district: str | None = None, top: int = 20):
     return {"date": doc["date"], "model_version": doc["model_version"], "live": doc["live"], "limits": doc["limits"],
             "warnings": doc["warnings"], "district": district,
             "cells": [{"rank": r + 1, "cell_id": c[0], "district": doc["districts"][c[1]], "lon": c[2], "lat": c[3],
-                       "probability": c[4]} for r, c in enumerate(ranked)]}
+                       "probability": c[4], "band": _band(c[4])} for r, c in enumerate(ranked)]}
 
 
 # ---------------------------------------------------------------- field reports
