@@ -19,6 +19,8 @@ from starlette.middleware.base import BaseHTTPMiddleware
 # (max_requests, window_seconds) per path prefix; first match wins.
 LIMITS = [
     ("/api/login", (5, 10)),
+    ("/api/v1/subscriptions/", (20, 60)),   # confirm / unsubscribe links
+    ("/api/v1/subscriptions", (4, 60)),   # each sign-up sends an email: keep mail-bombing low
     ("/api/", (30, 10)),
 ]
 

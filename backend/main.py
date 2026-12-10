@@ -36,6 +36,7 @@ import sentinel
 import simulations
 import weather as weather_mod
 import incidents_api
+import notify_api
 import web_api
 from ratelimit import RateLimitMiddleware
 
@@ -307,6 +308,7 @@ def get_audit_log(authorization: str | None = Header(default=None)):
 # Website API (docs/WEBSITE.md). The prototype routes above are unchanged.
 app.include_router(web_api.router)
 app.include_router(incidents_api.router)
+app.include_router(notify_api.router)
 
 # The new website is served at "/"; the prototype's one-page demo now lives at "/demo/".
 app.mount("/", StaticFiles(directory=os.path.join(os.path.dirname(__file__), "..", "frontend"), html=True), name="frontend")

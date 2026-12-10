@@ -68,3 +68,31 @@ incidents = Table(
     Column("timeline", _JSON, nullable=False),      # status changes and who made them
     Column("updated_at", Float, nullable=False),
 )
+
+subscriptions = Table(
+    "subscriptions", metadata,
+    Column("id", _BIGPK, primary_key=True, autoincrement=True),
+    Column("channel", Text, nullable=False),          # email | webhook
+    Column("target", Text, nullable=False),
+    Column("region", Text, nullable=False),
+    Column("district", Text),                         # null = whole region
+    Column("confirmed", Integer, nullable=False, server_default="0"),
+    Column("token", Text, nullable=False),            # confirm / unsubscribe secret
+    Column("created_by", Text),                       # set for officials' webhook registrations
+    Column("created_at", Float, nullable=False),
+)
+
+alerts = Table(
+    "alerts", metadata,
+    Column("id", Text, primary_key=True),
+    Column("incident_id", Text, nullable=False),
+    Column("region", Text, nullable=False),
+    Column("district", Text),
+    Column("headline", Text, nullable=False),
+    Column("body", Text, nullable=False),
+    Column("severity", Text, nullable=False),         # Minor | Moderate | Severe | Extreme (CAP values)
+    Column("cap_xml", Text, nullable=False),
+    Column("approved_by", Text, nullable=False),
+    Column("created_at", Float, nullable=False),
+    Column("delivery", _JSON, nullable=False),        # per-channel results
+)
