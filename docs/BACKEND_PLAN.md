@@ -28,3 +28,12 @@ PostGIS, real user table with argon2 hashing, shared rate limiter, CI with geo l
 
 ## Done when
 All tests green including ML tests; ablation and multi-season calibration written up in MODEL.md; one end-to-end run forecast -> cones -> route.
+
+## Status (2026-12-10)
+Done and tested (184 tests): P0 all four items; per-simulation approval; audit-log lock; production guard; sample data fallback;
+ablation + rolling-origin calibration tool (`ml/ablation.py`, tested on made-up tables, NOT yet run on the real tables);
+risk publish job (`integration/publish_risk.py`, backtest only); ML risk in threat cones with heuristic fallback (`backend/risk_grid.py`);
+forecast, patrol and evacuation endpoints (docs/API.md); salted scrypt passwords and `AGNIMARG_USERS_FILE`; proxy-aware rate limiter.
+
+Needs the real data (cannot be done without it): run `python -m ml.ablation`, read results, update MODEL.md.
+Open decisions: forecast weather source (blocks a live map), threat-zone spread rates, state-wide road graph and verified shelter list, PostGIS, shared rate limiter (Redis).

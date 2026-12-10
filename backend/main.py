@@ -21,7 +21,7 @@ from typing import Literal
 
 from fastapi import FastAPI, Header, HTTPException
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 import audit
 import auth
@@ -29,6 +29,7 @@ import config_guard
 import exodus
 import graph_data
 import intake
+import risk_grid
 import sentinel
 import simulations
 import weather as weather_mod
@@ -54,6 +55,10 @@ config_guard.enforce()  # raises in production if public demo secrets are still 
 _ROAD_GRAPH = graph_data.load_graph()
 _EVENT = graph_data.load_hotspot_event()
 _VILLAGE_NODE = graph_data.nearest_node(_ROAD_GRAPH, _EVENT["village_at_risk"]["lat"], _EVENT["village_at_risk"]["lon"])
+_SHELTERS = graph_data.shelter_candidates(_ROAD_GRAPH)
+MAX_SNAP_KM = 2.0
+EVAC_DISCLAIMER = ("Precautionary decision support for officials, not an instruction to the public. Threat zones are "
+                   "worst-case areas, not forecasts. Shelters are candidates (hospitals and schools) that nobody has verified.")
 _SHELTER_NODE = graph_data.nearest_node(_ROAD_GRAPH, _EVENT["shelter"]["lat"], _EVENT["shelter"]["lon"])
 
 class LoginRequest(BaseModel):
@@ -150,9 +155,11 @@ def simulate(mode: Literal["scenario", "live"] = "scenario", authorization: str 
         "cluster_count": corroboration["cluster_count"],
     })
 
-    signed = sentinel.build_signed_threat_payload(corroboration["confirmed"], active_weather)
+    ml_risk = risk_grid.risk_for_hotspots(corroboration["confirmed"])   # None -> heuristic fallback
+    signed = sentinel.build_signed_threat_payload(corroboration["confirmed"], active_weather, ml_risk=ml_risk)
     audit.record("threat_cone_generated", actor="SENTINEL", details={
-        "risk_score": signed["payload"]["risk_score"], "signature": signed["signature"][:16] + "...",
+        "risk_score": signed["payload"]["risk_score"], "risk_source": signed["payload"]["risk_source"],
+        "signature": signed["signature"][:16] + "...",
     })
 
     try:
@@ -172,6 +179,8 @@ def simulate(mode: Literal["scenario", "live"] = "scenario", authorization: str 
         "simulation_id": simulation_id,
         "weather": active_weather,
         "risk_score": signed["payload"]["risk_score"],
+        "risk_source": signed["payload"]["risk_source"],
+        "ml_risk": signed["payload"]["ml_risk"],
         "signature": signed["signature"],
         "cones_by_hotspot": signed["payload"]["cones_by_hotspot"],
         "baseline_route": result["baseline_route"],
@@ -235,6 +244,50 @@ def approve_dispatch(simulation_id: str | None = None, authorization: str | None
         "safe_route_eta_min": sim["result"]["safe_route"]["eta_min"],
     })
     return {"approved": True, "message": "Dispatch approved. SMS alert simulated (see audit log) — no real SMS sent."}
+
+
+class EvacuationRequest(BaseModel):
+    lat: float = Field(ge=-90, le=90)
+    lon: float = Field(ge=-180, le=180)
+    simulation_id: str | None = None
+
+
+@app.post("/api/v1/evacuation/route")
+def evacuation_route(req: EvacuationRequest, authorization: str | None = Header(default=None)):
+    """Safest route from any point in the covered area (Nainital pilot) to the best candidate shelter.
+    With simulation_id, roads inside that simulation's signed threat zones are blocked or penalised."""
+    who = _require_auth(authorization)
+    origin = graph_data.nearest_node(_ROAD_GRAPH, req.lat, req.lon)
+    o = _ROAD_GRAPH.nodes[origin]
+    snap_km = graph_data.km_between(req.lat, req.lon, o["lat"], o["lon"])
+    if snap_km > MAX_SNAP_KM:
+        raise HTTPException(status_code=422, detail="That point is outside the road network covered so far (Nainital pilot area).")
+
+    graph, weight, zones = _ROAD_GRAPH, "base_time_min", False
+    warnings = []
+    if req.simulation_id:
+        sim = simulations.get(req.simulation_id)
+        if sim is None:
+            raise HTTPException(status_code=404, detail="Unknown simulation_id. Run /api/simulate again.")
+        try:
+            graph = exodus.recosted_graph_for(_ROAD_GRAPH, sim["signed"])
+        except exodus.SignatureRejected as e:
+            audit.record("threat_cone_rejected", actor="EXODUS", details={"reason": str(e)})
+            raise HTTPException(status_code=400, detail=str(e))
+        weight, zones = "cost_min", True
+    else:
+        warnings.append("No threat zones applied: this is the normal fastest route. Pass a simulation_id to avoid threat zones.")
+
+    found = exodus.route_to_best_shelter(graph, origin, _SHELTERS, weight)
+    if found is None:
+        raise HTTPException(status_code=404, detail="No shelter is reachable from that point.")
+    if found["uses_blocked_road"]:
+        warnings.append("Every route to a shelter crosses a threat zone. Treat this route as unsafe.")
+    audit.record("evacuation_route", actor=who["username"], details={
+        "simulation_id": req.simulation_id, "shelter": found["shelter"]["name"], "eta_min": found["route"]["eta_min"],
+        "threat_zones_applied": zones})
+    return {**found, "origin_snapped_km": round(snap_km, 2), "threat_zones_applied": zones,
+            "simulation_id": req.simulation_id, "warnings": warnings, "disclaimer": EVAC_DISCLAIMER}
 
 
 @app.get("/api/audit-log")

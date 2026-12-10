@@ -90,8 +90,15 @@ def generate_threat_cones(hotspot: dict, wind_speed_kmh: float, wind_dir_from_de
     return cones
 
 
-def build_signed_threat_payload(hotspots: list, weather: dict) -> dict:
-    risk_score = compute_risk_score(weather["temperature_c"], weather["humidity_pct"], weather["wind_speed_kmh"])
+def build_signed_threat_payload(hotspots: list, weather: dict, ml_risk: dict | None = None) -> dict:
+    """ml_risk (from risk_grid.risk_for_hotspots) sizes the cones by the model's percentile rank of the
+    hotspot cells (0-1, so the cone formulas keep their scale). Without it the FWI-style heuristic is used.
+    Which one was used is recorded in the signed payload (risk_source)."""
+    if ml_risk:
+        risk_score, risk_source = ml_risk["risk_score"], "ml_percentile"
+    else:
+        risk_score = compute_risk_score(weather["temperature_c"], weather["humidity_pct"], weather["wind_speed_kmh"])
+        risk_source = "heuristic"
     cones_by_hotspot = {
         h["id"]: generate_threat_cones(h, weather["wind_speed_kmh"], weather["wind_direction_deg"], risk_score)
         for h in hotspots
@@ -99,6 +106,8 @@ def build_signed_threat_payload(hotspots: list, weather: dict) -> dict:
     payload = {
         "generated_at": time.time(),
         "risk_score": risk_score,
+        "risk_source": risk_source,
+        "ml_risk": ml_risk,
         "weather": weather,
         "cones_by_hotspot": cones_by_hotspot,
     }

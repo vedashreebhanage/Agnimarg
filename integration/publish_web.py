@@ -32,7 +32,7 @@ from pyproj import Transformer
 from imagery.grid import load_config, region_polygon
 from ml.build_table import season_of
 
-FILES = ["meta.json", "districts.geojson", "cells.json", "history.json", "detections.json", "villages.json"]
+FILES = ["meta.json", "districts.geojson", "cells.json", "history.json", "detections.json", "villages.json", "risk.json"]
 
 
 def write_json(out_dir: str, name: str, obj) -> str:

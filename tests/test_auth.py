@@ -43,3 +43,34 @@ def test_verify_token_rejects_expired(monkeypatch):
     future = time.time() + auth.TOKEN_TTL_SECONDS + 60
     monkeypatch.setattr(auth.time, "time", lambda: future)
     assert auth.verify_token(token) is None
+
+
+def test_password_hashes_are_salted_and_verify():
+    a, b = auth.hash_password("pw"), auth.hash_password("pw")
+    assert a != b                                   # random salt: same password, different hash
+    assert a.startswith("scrypt$") and "pw" not in a
+    assert auth.verify_password("pw", a) and not auth.verify_password("other", a)
+
+
+def test_verify_password_rejects_malformed_hashes():
+    for bad in ("", "sha256$abc", "scrypt$1$2", "plaintext"):
+        assert auth.verify_password("pw", bad) is False
+
+
+def test_users_file_replaces_demo_users(tmp_path, monkeypatch):
+    import json
+    f = tmp_path / "users.json"
+    f.write_text(json.dumps({"asha": {"password_hash": auth.hash_password("s3cret!"), "role": "official"}}))
+    monkeypatch.setenv("AGNIMARG_USERS_FILE", str(f))
+    users, demo = auth._load_users()
+    assert demo is False and list(users) == ["asha"] and users["asha"]["role"] == "official"
+
+
+def test_users_file_must_hold_scrypt_hashes(tmp_path, monkeypatch):
+    import json
+    import pytest
+    f = tmp_path / "users.json"
+    f.write_text(json.dumps({"asha": {"password_hash": "plain", "role": "official"}}))
+    monkeypatch.setenv("AGNIMARG_USERS_FILE", str(f))
+    with pytest.raises(ValueError, match="scrypt"):
+        auth._load_users()

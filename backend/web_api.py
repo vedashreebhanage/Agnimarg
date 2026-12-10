@@ -25,7 +25,7 @@ import reports
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 IST = timezone(timedelta(hours=5, minutes=30))
 LAYERS = {"districts": "districts.geojson", "cells": "cells.json", "detections": "detections.json",
-          "villages": "villages.json", "history": "history.json", "meta": "meta.json"}
+          "villages": "villages.json", "history": "history.json", "meta": "meta.json", "risk": "risk.json"}
 PHOTO_TYPES = {b"\xff\xd8\xff": ".jpg", b"\x89PNG\r\n\x1a\n": ".png"}
 STALE_AFTER_DAYS = 7
 
@@ -129,7 +129,7 @@ def meta():
 
 @router.get("/layers/{name}")
 def layer(name: str):
-    if name not in LAYERS or name in ("meta", "history"):
+    if name not in LAYERS or name in ("meta", "history", "risk"):
         raise HTTPException(404, "Unknown layer.")
     return FileResponse(_published(name), media_type="application/json")
 
@@ -143,6 +143,53 @@ def history(district: str | None = None):
         raise HTTPException(404, "Unknown district, or no fires recorded there.")
     return {"district": district, "unit": h["unit"], "seasons": h["seasons"], "partial_seasons": h["partial_seasons"],
             "by_season": h["by_district_season"][district]}
+
+
+# ---------------------------------------------------------------- forecast and patrol list
+
+def _risk_doc() -> dict:
+    doc = _load("risk")
+    today = datetime.now(IST).date()
+    age = (today - datetime.fromisoformat(doc["date"]).date()).days
+    warnings = []
+    if _using_sample():
+        warnings.append("SAMPLE DATA: this risk map is synthetic.")
+    if not doc.get("live"):
+        warnings.append("Not a live forecast: " + doc["source"] + ".")
+    elif age > STALE_AFTER_DAYS:
+        warnings.append(f"The forecast is {age} days old.")
+    return {**doc, "age_days": age, "warnings": warnings}
+
+
+@router.get("/forecast")
+def forecast(district: str | None = None):
+    """The published risk map: probability of a fire per 1 km forest cell for one date."""
+    doc = _risk_doc()
+    if district is not None:
+        if district not in doc["districts"]:
+            raise HTTPException(404, "Unknown district.")
+        i = doc["districts"].index(district)
+        doc = {**doc, "cells": [c for c in doc["cells"] if c[1] == i]}
+    return doc
+
+
+@router.get("/patrol")
+def patrol(district: str | None = None, top: int = 20):
+    """Ranked "patrol here first" list: the highest-risk cells, optionally within one district."""
+    if not 1 <= top <= 500:
+        raise HTTPException(422, "top must be between 1 and 500.")
+    doc = _risk_doc()
+    cells = doc["cells"]
+    if district is not None:
+        if district not in doc["districts"]:
+            raise HTTPException(404, "Unknown district.")
+        i = doc["districts"].index(district)
+        cells = [c for c in cells if c[1] == i]
+    ranked = sorted(cells, key=lambda c: (-c[4], c[0]))[:top]
+    return {"date": doc["date"], "model_version": doc["model_version"], "live": doc["live"], "limits": doc["limits"],
+            "warnings": doc["warnings"], "district": district,
+            "cells": [{"rank": r + 1, "cell_id": c[0], "district": doc["districts"][c[1]], "lon": c[2], "lat": c[3],
+                       "probability": c[4]} for r, c in enumerate(ranked)]}
 
 
 # ---------------------------------------------------------------- field reports

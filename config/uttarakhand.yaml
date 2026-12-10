@@ -102,6 +102,11 @@ model:                        # docs/MODEL.md, section 3
   patrol_top_shares: [0.01, 0.05]  # share of the day's forest cells on the patrol list
   bootstrap_reps: 200              # resampling whole days, for confidence ranges
   region_test: {a: garhwal, b: kumaon}
+  ablation:                        # ml/ablation.py: what does the model really learn, and does calibration season matter?
+    calibration_seasons: [2020, 2021, 2022, 2023]   # rolling origin: each season is predicted by a model trained on earlier ones
+    groups:
+      no_nearby_recent_fire: [nbr_fire_recent]
+      no_past_fire_history: [nbr_fire_recent, fire_days_season_so_far, fire_days_last_season, fire_rate_prior_seasons]
 
 web:                          # docs/WEBSITE.md
   output_dir: data/web/uttarakhand      # map-ready files made by integration/publish_web.py

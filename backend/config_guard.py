@@ -19,8 +19,8 @@ def problems() -> list[str]:
         found.append("AGNIMARG_SIGNING_KEY is not set (public demo default in use).")
     if auth.USING_DEFAULT_AUTH_SECRET:
         found.append("AGNIMARG_AUTH_SECRET is not set (public demo default in use).")
-    if os.environ.get("AGNIMARG_ALLOW_DEMO_USERS") != "1":
-        found.append("Demo users with public passwords are enabled. Replace them, or set "
+    if auth.USING_DEMO_USERS and os.environ.get("AGNIMARG_ALLOW_DEMO_USERS") != "1":
+        found.append("Demo users with public passwords are enabled. Set AGNIMARG_USERS_FILE to a real user list, or set "
                      "AGNIMARG_ALLOW_DEMO_USERS=1 to accept the risk knowingly.")
     return found
 

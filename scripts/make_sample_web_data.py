@@ -85,6 +85,16 @@ def main():
                      "lon": round(rnd.uniform(x0 + 0.05, x1 - 0.05), 5), "lat": round(rnd.uniform(y0 + 0.05, y1 - 0.05), 5)})
     write("villages.json", {"source": "SAMPLE (synthetic)", "villages": vill})
 
+    risk_cells = []
+    for c in cells:
+        di_, sw = c[1], c[2]
+        risk_cells.append([c[0], di_, round(sw[0] + CELL_DEG / 2, 5), round(sw[1] + CELL_DEG / 2, 5),
+                           round(min(0.1, 0.0005 + 0.01 * sum(c[3]) * rnd.random()), 5)])
+    write("risk.json", {"date": "2026-06-28", "model_version": "SAMPLE", "live": False,
+                        "source": "SAMPLE: synthetic numbers, not a model output", "limits": "Synthetic sample, not real risk.",
+                        "districts": names, "built_at": "2026-12-10T00:00:00",
+                        "format": "[cell_id, district index, lon, lat, probability of a fire on this date]", "cells": risk_cells})
+
     write("meta.json", {"region": "uttarakhand (SAMPLE DATA)", "built_at": "2026-12-10T00:00:00", "labels_from": "2022-04-01",
                         "labels_to": "2026-06-28", "weather_to": None, "detections_from": "2026-06-01", "detections_to": "2026-06-28",
                         "model_version": None, "forest_cells": 0, "burned_cells": len(cells), "live_detections": False, "sample": True})

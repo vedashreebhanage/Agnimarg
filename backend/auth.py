@@ -24,19 +24,57 @@ USING_DEFAULT_AUTH_SECRET = AUTH_SECRET == _DEFAULT_AUTH_SECRET.encode()
 TOKEN_TTL_SECONDS = 2 * 60 * 60  # 2 hours — long enough for one review session
 
 
-def _hash(password: str) -> str:
-    return hashlib.sha256(password.encode()).hexdigest()
+_SCRYPT_N, _SCRYPT_R, _SCRYPT_P = 2 ** 14, 8, 1
 
 
-# Deliberately public demo credentials — see module docstring.
-DEMO_USERS = {
-    "authority1": {"password_hash": _hash("demo-authority-pass"), "role": "authority"},
-    "citizen1": {"password_hash": _hash("demo-citizen-pass"), "role": "citizen"},
-    # Website roles (docs/WEBSITE.md, 4.2). Localhost only: replace before hosting.
-    "field1": {"password_hash": _hash("demo-field-pass"), "role": "field_staff"},
-    "official1": {"password_hash": _hash("demo-official-pass"), "role": "official"},
-    "viewer1": {"password_hash": _hash("demo-viewer-pass"), "role": "viewer"},
+def hash_password(password: str, salt: bytes | None = None) -> str:
+    """Salted scrypt (standard library, no extra install): 'scrypt$N$r$p$salt$hash', all printable."""
+    salt = salt if salt is not None else os.urandom(16)
+    digest = hashlib.scrypt(password.encode(), salt=salt, n=_SCRYPT_N, r=_SCRYPT_R, p=_SCRYPT_P, dklen=32)
+    return f"scrypt${_SCRYPT_N}${_SCRYPT_R}${_SCRYPT_P}${salt.hex()}${digest.hex()}"
+
+
+def verify_password(password: str, stored: str) -> bool:
+    try:
+        scheme, n, r, p, salt_hex, hash_hex = stored.split("$")
+        if scheme != "scrypt":
+            return False
+        digest = hashlib.scrypt(password.encode(), salt=bytes.fromhex(salt_hex), n=int(n), r=int(r), p=int(p), dklen=32)
+    except (ValueError, TypeError):
+        return False
+    return hmac.compare_digest(digest.hex(), hash_hex)
+
+
+# Deliberately public demo credentials (localhost only). Hashed at start-up with a random salt each run.
+_DEMO_PASSWORDS = {
+    "authority1": ("demo-authority-pass", "authority"),
+    "citizen1": ("demo-citizen-pass", "citizen"),
+    # Website roles (docs/WEBSITE.md, 4.2).
+    "field1": ("demo-field-pass", "field_staff"),
+    "official1": ("demo-official-pass", "official"),
+    "viewer1": ("demo-viewer-pass", "viewer"),
 }
+
+
+def _load_users() -> tuple[dict, bool]:
+    """Real users from the JSON file named by AGNIMARG_USERS_FILE, else the public demo users.
+    File format: {"name": {"password_hash": "<hash_password output>", "role": "official"}}.
+    Create a hash with:  python -c "import sys; sys.path.insert(0,'backend'); import auth; print(auth.hash_password('...'))"
+    """
+    path = os.environ.get("AGNIMARG_USERS_FILE")
+    if path:
+        with open(path, encoding="utf-8") as f:
+            users = json.load(f)
+        for name, u in users.items():
+            if not str(u.get("password_hash", "")).startswith("scrypt$") or "role" not in u:
+                raise ValueError(f"user {name!r} needs a scrypt password_hash and a role")
+        return users, False
+    return {n: {"password_hash": hash_password(pw), "role": role} for n, (pw, role) in _DEMO_PASSWORDS.items()}, True
+
+
+USERS, USING_DEMO_USERS = _load_users()
+DEMO_USERS = USERS   # old name, still used by tests and other modules
+_DUMMY_HASH = hash_password("not-a-real-password")   # so unknown users cost the same time as wrong passwords
 
 # What each role may do on the website. The prototype's "authority" counts as an official.
 CAN_REPORT = {"field_staff", "official", "authority"}
@@ -44,8 +82,9 @@ CAN_REVIEW = {"official", "authority"}
 
 
 def verify_credentials(username: str, password: str) -> dict | None:
-    user = DEMO_USERS.get(username)
-    if not user or not hmac.compare_digest(user["password_hash"], _hash(password)):
+    user = USERS.get(username)
+    ok = verify_password(password, user["password_hash"] if user else _DUMMY_HASH)
+    if not user or not ok:
         return None
     return {"username": username, "role": user["role"]}
 

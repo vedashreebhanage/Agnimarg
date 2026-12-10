@@ -81,3 +81,23 @@ def load_hotspot_event() -> dict:
 def load_places() -> list:
     with open(os.path.join(DATA_DIR, "places.json"), encoding="utf-8") as f:
         return json.load(f)["places"]
+
+
+SHELTER_KINDS = {"hospital", "school"}
+
+
+def shelter_candidates(g: nx.Graph) -> list:
+    """Hospitals and schools from places.json, snapped to the road graph. These are CANDIDATES: nobody has
+    verified that they are official evacuation shelters."""
+    out = []
+    for p in load_places():
+        if p["kind"] in SHELTER_KINDS:
+            out.append({"name": p["name"], "kind": p["kind"], "lat": p["lat"], "lon": p["lon"],
+                        "node": nearest_node(g, p["lat"], p["lon"])})
+    return out
+
+
+def km_between(lat1, lon1, lat2, lon2) -> float:
+    dx = (lon2 - lon1) * math.cos(math.radians((lat1 + lat2) / 2)) * 111.32
+    dy = (lat2 - lat1) * 110.57
+    return math.hypot(dx, dy)

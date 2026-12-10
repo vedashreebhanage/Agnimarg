@@ -8,8 +8,9 @@ single-process demo, not a multi-worker production deployment.
 endpoint an attacker could use to brute-force the (intentionally weak) demo
 passwords.
 """
+import os
 import time
-from collections import defaultdict
+from collections import defaultdict, deque
 
 from fastapi import Request
 from fastapi.responses import JSONResponse
@@ -21,7 +22,18 @@ LIMITS = [
     ("/api/", (30, 10)),
 ]
 
-_hits: dict[tuple[str, str], list[float]] = defaultdict(list)
+_hits: dict[tuple[str, str], deque] = defaultdict(deque)
+_MAX_KEYS = 10_000   # bound memory: one entry per (client, bucket)
+
+
+def _client_ip(request: Request) -> str:
+    """Behind a reverse proxy every request comes from the proxy's address. Set AGNIMARG_TRUST_PROXY=1 only when
+    a proxy you control sets X-Forwarded-For (otherwise a client could fake the header to dodge the limit)."""
+    if os.environ.get("AGNIMARG_TRUST_PROXY") == "1":
+        fwd = request.headers.get("x-forwarded-for")
+        if fwd:
+            return fwd.split(",")[-1].strip()   # the address the proxy itself saw
+    return request.client.host if request.client else "unknown"
 
 
 def _bucket_for(path: str) -> tuple[str, int, int] | None:
@@ -38,14 +50,17 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
             return await call_next(request)
 
         prefix, max_requests, window = bucket
-        client_ip = request.client.host if request.client else "unknown"
+        client_ip = _client_ip(request)
         key = (client_ip, prefix)
         now = time.time()
 
+        if len(_hits) > _MAX_KEYS:
+            for k in [k for k, v in _hits.items() if not v or v[-1] < now - 60]:
+                del _hits[k]
         timestamps = _hits[key]
         cutoff = now - window
         while timestamps and timestamps[0] < cutoff:
-            timestamps.pop(0)
+            timestamps.popleft()
 
         if len(timestamps) >= max_requests:
             return JSONResponse(

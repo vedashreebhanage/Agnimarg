@@ -106,3 +106,24 @@ def process_signed_threat(g: nx.Graph, signed_payload: dict, origin_node, dest_n
         "blocked_edge_count": blocked_edges,
         "rerouted": baseline_route["path_latlon"] != safe_route["path_latlon"],
     }
+
+
+def recosted_graph_for(g: nx.Graph, signed_payload: dict) -> nx.Graph:
+    """Verify the signature, then return the graph re-costed around the threat cones."""
+    payload, signature = signed_payload["payload"], signed_payload["signature"]
+    if not verify_payload(payload, signature):
+        raise SignatureRejected("HMAC signature verification failed — threat-cone payload rejected.")
+    return recost_graph(g, payload["cones_by_hotspot"])
+
+
+def route_to_best_shelter(g: nx.Graph, origin_node, shelters: list, weight: str = "base_time_min") -> dict | None:
+    """Cheapest route (by `weight`) from origin to any shelter; shelters are dicts with a `node` key.
+    ETA is always the real drive time (base_time_min), as in compute_route. None if no shelter is reachable."""
+    lengths, paths = nx.single_source_dijkstra(g, origin_node, weight=weight)
+    reachable = [s for s in shelters if s["node"] in lengths]
+    if not reachable:
+        return None
+    best = min(reachable, key=lambda s: (lengths[s["node"]], str(s["name"])))
+    route = compute_route(g, origin_node, best["node"], weight=weight)
+    blocked = any(g[u][v].get("blocked") for u, v in zip(paths[best["node"]], paths[best["node"]][1:]))
+    return {"shelter": {k: best[k] for k in ("name", "kind", "lat", "lon")}, "route": route, "uses_blocked_road": blocked}

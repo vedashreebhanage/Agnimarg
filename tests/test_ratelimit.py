@@ -35,3 +35,12 @@ def test_middleware_blocks_after_limit_exceeded(monkeypatch):
 
     assert statuses.count(200) == 5  # the limit
     assert statuses.count(429) == 1  # the 6th request is blocked
+
+
+def test_forwarded_header_ignored_unless_proxy_trusted(monkeypatch):
+    from types import SimpleNamespace
+    req = SimpleNamespace(headers={"x-forwarded-for": "9.9.9.9, 1.2.3.4"}, client=SimpleNamespace(host="10.0.0.1"))
+    monkeypatch.delenv("AGNIMARG_TRUST_PROXY", raising=False)
+    assert ratelimit._client_ip(req) == "10.0.0.1"          # a client cannot fake its address
+    monkeypatch.setenv("AGNIMARG_TRUST_PROXY", "1")
+    assert ratelimit._client_ip(req) == "1.2.3.4"           # last entry = what the trusted proxy saw
