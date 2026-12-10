@@ -25,10 +25,12 @@ from pydantic import BaseModel
 
 import audit
 import auth
+import config_guard
 import exodus
 import graph_data
 import intake
 import sentinel
+import simulations
 import weather as weather_mod
 import web_api
 from ratelimit import RateLimitMiddleware
@@ -47,16 +49,12 @@ if sentinel.USING_DEFAULT_SIGNING_KEY:
 if auth.USING_DEFAULT_AUTH_SECRET:
     logger.warning("AGNIMARG_AUTH_SECRET is not set — using the public demo default. Do not use this outside a local demo.")
 
+config_guard.enforce()  # raises in production if public demo secrets are still in use
+
 _ROAD_GRAPH = graph_data.load_graph()
 _EVENT = graph_data.load_hotspot_event()
 _VILLAGE_NODE = graph_data.nearest_node(_ROAD_GRAPH, _EVENT["village_at_risk"]["lat"], _EVENT["village_at_risk"]["lon"])
 _SHELTER_NODE = graph_data.nearest_node(_ROAD_GRAPH, _EVENT["shelter"]["lat"], _EVENT["shelter"]["lon"])
-
-# Holds the most recent signed threat-cone payload + result, so the tamper-demo
-# and dispatch-approval endpoints can act on "the last simulation" without the
-# frontend having to round-trip the whole payload back to the server.
-_LAST_SIM: dict = {}
-
 
 class LoginRequest(BaseModel):
     username: str
@@ -128,7 +126,17 @@ def get_weather(mode: Literal["scenario", "live"] = "scenario"):
 
 
 @app.post("/api/simulate")
-def simulate(mode: Literal["scenario", "live"] = "scenario"):
+def simulate(mode: Literal["scenario", "live"] = "scenario", authorization: str | None = Header(default=None)):
+    # Open by default so the review demo works before login; required in production
+    # or with AGNIMARG_REQUIRE_AUTH_SIMULATE=1. Either way the result is stored under
+    # its own id and cannot overwrite what someone else is about to approve.
+    requester = "anonymous"
+    if config_guard.simulate_requires_auth():
+        requester = _require_auth(authorization)["username"]
+    elif authorization:
+        who = auth.verify_token(authorization.removeprefix("Bearer "))
+        requester = who["username"] if who else "anonymous"
+
     if mode == "scenario":
         active_weather = _EVENT["fire_season_scenario_weather"]
     else:
@@ -158,10 +166,10 @@ def simulate(mode: Literal["scenario", "live"] = "scenario"):
         "safe_eta_min": result["safe_route"]["eta_min"],
     })
 
-    global _LAST_SIM
-    _LAST_SIM = {"signed": signed, "result": result, "generated_at": time.time()}
+    simulation_id = simulations.create(signed, result, created_by=requester)
 
     return {
+        "simulation_id": simulation_id,
         "weather": active_weather,
         "risk_score": signed["payload"]["risk_score"],
         "signature": signed["signature"],
@@ -176,16 +184,20 @@ def simulate(mode: Literal["scenario", "live"] = "scenario"):
 
 
 @app.post("/api/tamper-demo")
-def tamper_demo():
+def tamper_demo(simulation_id: str | None = None, authorization: str | None = Header(default=None)):
     """Deliberately corrupts the last signed payload and replays it through EXODUS
     to prove Tier-1 audit finding #1 (no integrity check on the threat-cone
     payload) is actually fixed — EXODUS must reject it."""
-    if not _LAST_SIM:
-        raise HTTPException(status_code=400, detail="Run /api/simulate first.")
+    if config_guard.simulate_requires_auth():
+        _require_auth(authorization)
+    sim = simulations.get(simulation_id) if simulation_id else simulations.latest()
+    if not sim:
+        raise HTTPException(status_code=400, detail="Run /api/simulate first." if not simulation_id else "Unknown simulation_id.")
 
+    # Works on a copy: the stored simulation is never modified.
     tampered = {
-        "payload": {**_LAST_SIM["signed"]["payload"], "risk_score": 0.99},  # mutate after signing
-        "signature": _LAST_SIM["signed"]["signature"],  # stale signature, now invalid
+        "payload": {**sim["signed"]["payload"], "risk_score": 0.99},  # mutate after signing
+        "signature": sim["signed"]["signature"],  # stale signature, now invalid
     }
     try:
         exodus.process_signed_threat(_ROAD_GRAPH, tampered, _VILLAGE_NODE, _SHELTER_NODE)
@@ -197,7 +209,7 @@ def tamper_demo():
 
 
 @app.post("/api/dispatch/approve")
-def approve_dispatch(authorization: str | None = Header(default=None)):
+def approve_dispatch(simulation_id: str | None = None, authorization: str | None = Header(default=None)):
     """Human-in-the-loop approval gate — Tier-1 audit finding #2. Role comes
     from the server-verified session token (see _require_auth), not from
     anything the client asserts — closes the earlier version of this demo
@@ -206,17 +218,31 @@ def approve_dispatch(authorization: str | None = Header(default=None)):
     if identity["role"] != "authority":
         audit.record("dispatch_denied", actor=identity["username"], details={"reason": "insufficient role", "role": identity["role"]})
         raise HTTPException(status_code=403, detail="Only an authority-role user can approve dispatch.")
-    if not _LAST_SIM:
-        raise HTTPException(status_code=400, detail="Run /api/simulate first.")
+    if not simulation_id:
+        raise HTTPException(status_code=400, detail="simulation_id is required: approve the specific simulation you reviewed.")
+    status = simulations.approve(simulation_id, identity["username"])
+    if status == "unknown":
+        raise HTTPException(status_code=404, detail="Unknown simulation_id. Run /api/simulate again.")
+    if status == "expired":
+        raise HTTPException(status_code=410, detail="This simulation is too old to approve. Run /api/simulate again.")
+    if status == "already_approved":
+        raise HTTPException(status_code=409, detail="This simulation was already approved.")
+    sim = simulations.get(simulation_id)
 
     audit.record("dispatch_approved", actor=identity["username"], details={
-        "safe_route_eta_min": _LAST_SIM["result"]["safe_route"]["eta_min"],
+        "simulation_id": simulation_id,
+        "simulation_signature": sim["signed"]["signature"][:16] + "...",
+        "safe_route_eta_min": sim["result"]["safe_route"]["eta_min"],
     })
     return {"approved": True, "message": "Dispatch approved. SMS alert simulated (see audit log) — no real SMS sent."}
 
 
 @app.get("/api/audit-log")
-def get_audit_log():
+def get_audit_log(authorization: str | None = Header(default=None)):
+    """Authority-only: the log names every actor and action."""
+    identity = _require_auth(authorization)
+    if identity["role"] != "authority":
+        raise HTTPException(status_code=403, detail="Only an authority-role user can read the audit log.")
     return {"entries": audit.all_entries()}
 
 

@@ -2,6 +2,27 @@
 
 Software-only wildfire intelligence & evacuation-routing prototype for Indian forests, built for a mid-semester review. Four parts — **INTAKE** (data), **SENTINEL** (prediction), **EXODUS** (evacuation routing), **INTERFACE** (dashboard) — see `BUILD_PLAN.md` for the full scope, what's real vs. seeded, and the demo script.
 
+## Quick start (fresh clone, about 2 minutes)
+
+```
+pip install -r requirements.txt
+uvicorn backend.main:app --reload
+```
+
+Open http://127.0.0.1:8000/ for the website and http://127.0.0.1:8000/demo/ for the Nainital review demo.
+On a fresh clone the website shows a small **synthetic sample** with a "SAMPLE DATA" banner
+(`data/sample/uttarakhand/`, made by `scripts/make_sample_web_data.py`). Real data replaces it
+automatically after `python -m integration.publish_web config/uttarakhand.yaml`.
+
+Demo logins (local only): `authority1` / `demo-authority-pass` and `citizen1` / `demo-citizen-pass`.
+The demo audit log is visible to authority users only.
+
+### Hosting settings
+
+Set `AGNIMARG_ENV=production`, `AGNIMARG_SIGNING_KEY` and `AGNIMARG_AUTH_SECRET`; the server refuses to start with
+the public demo keys. While demo users still exist it also needs `AGNIMARG_ALLOW_DEMO_USERS=1` (replace them first).
+In production `/api/simulate` and `/api/tamper-demo` need a login; locally set `AGNIMARG_REQUIRE_AUTH_SIMULATE=1` to test that.
+
 ## Run
 
 ```

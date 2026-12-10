@@ -171,9 +171,16 @@ async function withButtonsDisabled(ids, fn) {
 }
 
 async function loadAuditLog() {
-  const result = await apiFetch("/audit-log");
-  if (!result.ok) return; // non-critical panel — fail silently rather than blocking the main flow
   const el = document.getElementById("auditLog");
+  if (!sessionToken) {
+    el.textContent = "Log in as an authority user to view the audit log.";
+    return;
+  }
+  const result = await apiFetch("/audit-log", { headers: { Authorization: `Bearer ${sessionToken}` } });
+  if (!result.ok) {
+    el.textContent = result.status === 403 ? "The audit log is visible to authority users only." : "";
+    return; // non-critical panel — fail soft rather than blocking the main flow
+  }
   el.innerHTML = result.data.entries
     .slice()
     .reverse()
@@ -212,14 +219,20 @@ function applySimulationResult(data, offlinePrefix = "") {
   renderRoutes(data.baseline_route, data.safe_route);
   highlightBlockedRoads(state.graph_edges, data.cones_by_hotspot);
 
+  currentSimulationId = data.simulation_id ?? null;
   document.getElementById("btnTamper").disabled = false;
   document.getElementById("btnApprove").disabled = false;
 }
 
+// The server stores every simulation under an id; approval and the tamper demo name it.
+let currentSimulationId = null;
+const simQuery = () => (currentSimulationId ? `?simulation_id=${encodeURIComponent(currentSimulationId)}` : "");
+const authHeaders = () => (sessionToken ? { Authorization: `Bearer ${sessionToken}` } : {});
+
 async function runSimulation(mode) {
   await withButtonsDisabled(["btnSimScenario", "btnSimLive"], async () => {
     setText("weatherReadout", "Running simulation…");
-    const result = await apiFetch(`/simulate?mode=${mode}`, { method: "POST" });
+    const result = await apiFetch(`/simulate?mode=${mode}`, { method: "POST", headers: authHeaders() });
 
     if (result.networkError) {
       const cached = cacheLoad(CACHE_KEYS.simulate);
@@ -246,7 +259,7 @@ async function runSimulation(mode) {
 async function runTamperDemo() {
   await withButtonsDisabled(["btnTamper"], async () => {
     setText("tamperReadout", "Replaying tampered payload…");
-    const result = await apiFetch("/tamper-demo", { method: "POST" });
+    const result = await apiFetch(`/tamper-demo${simQuery()}`, { method: "POST", headers: authHeaders() });
     if (result.networkError) {
       setText("tamperReadout", `⚠️ ${result.message}`);
       return;
@@ -308,7 +321,7 @@ async function approveDispatch() {
   }
   await withButtonsDisabled(["btnApprove"], async () => {
     setText("approveReadout", "Requesting approval…");
-    const result = await apiFetch("/dispatch/approve", {
+    const result = await apiFetch(`/dispatch/approve${simQuery()}`, {
       method: "POST",
       headers: { Authorization: `Bearer ${sessionToken}` },
     });

@@ -107,6 +107,7 @@ web:                          # docs/WEBSITE.md
   output_dir: data/web/uttarakhand      # map-ready files made by integration/publish_web.py
   database: data/web/agnimarg.db        # field reports (SQLite)
   uploads_dir: data/web/uploads         # report photos, saved under random names
+  sample_dir: data/sample/uttarakhand   # tiny synthetic files used only when output_dir has no meta.json (fresh clone)
   recent_detection_days: 30             # "latest detections" = this many days up to the label end
   repeat_fire_min_seasons: 3            # a cell that burned in this many seasons is a repeat-fire cell
   district_simplify_m: 100              # district outlines simplified to about this many metres

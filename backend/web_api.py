@@ -42,12 +42,23 @@ def settings() -> dict:
         v = os.environ.get(env) or web[key]
         return v if os.path.isabs(v) else os.path.join(ROOT, v)
 
-    return {**web, "output_dir": p("AGNIMARG_WEB_DIR", "output_dir"), "database": p("AGNIMARG_WEB_DB", "database"),
+    sample = os.environ.get("AGNIMARG_SAMPLE_DIR") or web.get("sample_dir", "data/sample/uttarakhand")
+    return {**web, "sample_dir": sample if os.path.isabs(sample) else os.path.join(ROOT, sample),
+            "output_dir": p("AGNIMARG_WEB_DIR", "output_dir"), "database": p("AGNIMARG_WEB_DB", "database"),
             "uploads_dir": p("AGNIMARG_UPLOADS_DIR", "uploads_dir")}
 
 
+def _using_sample() -> bool:
+    """True on a fresh clone: no real published data, but the synthetic sample is present.
+    Decided by meta.json so real and sample files are never mixed."""
+    s = settings()
+    return (not os.path.exists(os.path.join(s["output_dir"], LAYERS["meta"]))
+            and os.path.exists(os.path.join(s["sample_dir"], LAYERS["meta"])))
+
+
 def _published(name: str) -> str:
-    path = os.path.join(settings()["output_dir"], LAYERS[name])
+    s = settings()
+    path = os.path.join(s["sample_dir"] if _using_sample() else s["output_dir"], LAYERS[name])
     if not os.path.exists(path):
         raise HTTPException(503, f"{LAYERS[name]} is not published yet. Run: python -m integration.publish_web config/uttarakhand.yaml")
     return path
@@ -103,6 +114,9 @@ def meta():
     today = datetime.now(IST).date()
     labels_age = (today - datetime.fromisoformat(m["labels_to"]).date()).days
     warnings = []
+    if _using_sample():
+        warnings.append("SAMPLE DATA: these maps are synthetic and do not show real fires. "
+                        "Run python -m integration.publish_web config/uttarakhand.yaml to publish real data.")
     if not m.get("live_detections"):
         warnings.append(f"Satellite detections are not live: the newest are from {m['detections_to']}. "
                         "Add a NASA FIRMS key to get live detections.")

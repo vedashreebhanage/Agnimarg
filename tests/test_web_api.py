@@ -71,6 +71,7 @@ def test_meta_and_layers_load(client):
 
 def test_missing_published_file_says_how_to_fix(client, tmp_path, monkeypatch):
     monkeypatch.setenv("AGNIMARG_WEB_DIR", str(tmp_path / "empty"))
+    monkeypatch.setenv("AGNIMARG_SAMPLE_DIR", str(tmp_path / "no_sample"))   # neither real nor sample data
     r = client.get("/api/v1/meta")
     assert r.status_code == 503 and "publish_web" in r.json()["detail"]
 
