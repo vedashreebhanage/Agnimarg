@@ -294,7 +294,7 @@ day-resamples:
 | Persistence rule | 0.016 (0.012-0.020) | 9.1% | 27.9% | 0.0010 | 12.6% |
 | Logistic regression | 0.018 (0.014-0.023) | 6.4% | 20.8% | 0.0028 | 15.0% |
 | **LightGBM v20261211** | **0.0282 (0.0232-0.0340)** | **10.6%** | **30.5%** | **0.0035** | **20.5%** |
-| LightGBM v20261205 (current) | 0.0280 (0.0234-0.0333) | 10.5% | 30.1% | not measured | not measured |
+| LightGBM v20261205 (current) | 0.0280 (0.0234-0.0333) | 10.5% | 30.1% | 0.0036 | 19.7% |
 
 By season (LightGBM v20261211 vs v20261205): PR-AUC 2024 0.037 vs 0.036, 2025 0.020 vs 0.018,
 2026 0.016 vs 0.017; top 5% 29.5 / 36.2 / 30.0% vs 28.8 / 37.3 / 29.6%.
@@ -306,10 +306,24 @@ What the test seasons say:
   2026 is slightly worse. By the shipping rule (section 4 of CLAUDE.md: "beats the current
   one on held-out years with confidence ranges") this model has **not** shown it should
   replace v20261205 on all-fire ranking.
-- **New fires** improved on the development checks (+3.5 points); on the test seasons the
-  current model was not scored on new fires, so that gain is not yet confirmed there.
-  [mine: scoring v20261205 on test new fires is a fair measurement, not a choice, and is the
-  next step before a ship decision]
+- **New fires, new vs current model** (ml/compare_models.py; 95% range of the gap from 100
+  day-resamples, same draws for both models):
+
+  | Test seasons | Top 5%: current -> new | Gap range | Top 1%: current -> new | Gap range | PR-AUC gap range |
+  |---|---|---|---|---|---|
+  | 2024-26, new fires | 19.7% -> 20.5% | +0.2 to +1.4 pts | 5.6% -> 6.1% | +0.1 to +0.8 pts | -0.0004 to +0.0002 |
+  | 2024-26, all fires | 30.1% -> 30.5% | -0.1 to +0.8 pts | 10.5% -> 10.6% | -0.3 to +0.5 pts | -0.0014 to +0.0014 |
+  | 2025, all fires | 37.3% -> 36.2% | **-2.1 to -0.2 pts** | 16.1% -> 15.6% | -1.5 to +0.5 pts | -0.0005 to +0.0054 |
+
+  The new model catches more new fires on the patrol list, and the range stays above zero,
+  but the gain is small: +0.7 points, against +3.5 on the development checks. Most of the
+  development gain did not carry over; the current model already caught 19.7% of new fires
+  in the test years. In 2025 the new model put fewer fires in the top 5%.
+- **Shipping verdict [mine; the team decides]:** the new model beats the current one on one
+  measure (new-fire patrol capture, small), ties on the rest, is worse on 2025 top-5% capture,
+  and its calibration error is slightly higher. That is not a clear win under the shipping
+  rule, so v20261205 stays the published model for now. The code, features and checks stay
+  on ml/fine-tuning for the next attempt (fuel data, forecast weather, in-season calibration).
 - **Calibration got different, not better.** Test ECE 0.00026 (beta, all earlier seasons) vs
   0.00023 (isotonic on 2023, same model) and 0.00022 for v20261205. The old method ran low
   (predicted 0.15% where 0.17% burned); the new one runs high in the middle bands (predicted
