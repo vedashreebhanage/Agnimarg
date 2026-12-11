@@ -52,3 +52,10 @@ def logistic_model(C: float, max_iter: int, seed: int):
     """Missing values filled with the training median, features scaled, then logistic regression."""
     return make_pipeline(SimpleImputer(strategy="median"), StandardScaler(),
                          LogisticRegression(C=C, max_iter=max_iter, random_state=seed))
+
+
+def persistence_score(df) -> np.ndarray:
+    """No-model rule: more fire cell-days nearby in the previous days ranks higher; ties are broken by
+    the cell's average fire days in earlier seasons (always < 1 of the main key)."""
+    hist = df["fire_rate_prior_seasons"].fillna(0).to_numpy(np.float64)
+    return df["nbr_fire_recent"].to_numpy(np.float64) + hist / (hist.max() + 1.0)

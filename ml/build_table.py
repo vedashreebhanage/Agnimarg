@@ -113,6 +113,16 @@ def build(cfg: dict, out_dir: str | None = None) -> pd.DataFrame:
 
     wdir = os.path.join(out_dir, "weather_daily")
     weather = pd.concat([pd.read_parquet(p) for p in sorted(glob.glob(os.path.join(wdir, "*.parquet")))], ignore_index=True)
+    # Optional extra features from ml/features_extra.py (fine-tuning step 4); the model's feature list decides use.
+    extra_cols = []
+    ex_path = os.path.join(out_dir, "weather_extra.parquet")
+    if os.path.exists(ex_path):
+        ex = pd.read_parquet(ex_path)
+        extra_cols = [c for c in ex.columns if c not in ("wcell", "date")]
+        weather = weather.merge(ex, on=["wcell", "date"], how="left")
+    tn_path = os.path.join(out_dir, "terrain_nbr.parquet")
+    if os.path.exists(tn_path):
+        static = static.merge(pd.read_parquet(tn_path), on="cell_id", how="left")
     last = last_usable_date(weather["date"].max(), lab["label_end_date"])
 
     fires = pd.read_parquet(os.path.join(base, "fire_cell_days.parquet"))
@@ -165,7 +175,7 @@ def build(cfg: dict, out_dir: str | None = None) -> pd.DataFrame:
                                          if n_prior > 0 else np.float32(np.nan))
         df["doy"] = df["date"].dt.dayofyear.astype(np.int16)
         df = df.merge(static, on="cell_id", how="left")
-        df = df.merge(weather[["wcell", "date"] + SAME_DAY + HISTORY], on=["wcell", "date"], how="left")
+        df = df.merge(weather[["wcell", "date"] + SAME_DAY + HISTORY + extra_cols], on=["wcell", "date"], how="left")
         if df[SAME_DAY].isna().any(axis=None):
             raise ValueError(f"season {s}: some rows have no weather")
         df.to_parquet(os.path.join(out_dir, "table", f"{s}.parquet"), index=False)

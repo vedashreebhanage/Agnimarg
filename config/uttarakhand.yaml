@@ -78,7 +78,11 @@ model:                        # docs/MODEL.md, section 3
              elev_mean_m, elev_std_m, slope_mean_deg, northness, eastness,
              population, dist_road_m, dist_path_m, dist_settlement_m,
              tmax_c, tmin_c, rh_min_pct, vpd_max_kpa, wind_max_ms, wind_mean_ms, precip_mm, soil_moist,
-             rain_7d_mm, rain_30d_mm, rain_90d_mm, days_since_rain, tmax_7d_c, vpd_7d_kpa]
+             rain_7d_mm, rain_30d_mm, rain_90d_mm, days_since_rain, tmax_7d_c, vpd_7d_kpa,
+             # longer dryness and neighbourhood terrain (ml/features_extra.py); added after the
+             # fine-tuning checks, see docs/MODEL.md "Fine-tuning"
+             rain_180d_mm, rain_365d_mm, rain_90d_ratio, kbdi_mm,
+             tpi_5km_m, tpi_11km_m, fuel_cont_5km]
   location_features: [lat, lon]    # added only in the "with location" comparison model
   never_features: [season, split, date, cell_id, wcell, fire, weight]
   tune_train_last_season: 2021     # settings are chosen by training to 2021 and checking on 2022
@@ -91,6 +95,13 @@ model:                        # docs/MODEL.md, section 3
       num_leaves: [15, 31, 63]
       min_child_samples: [100, 500]
       colsample_bytree: [0.7, 1.0]
+  chosen:                          # LightGBM settings fixed by ml/finetune.py tuning; the grid above is then skipped
+    source: "ml/finetune.py tuning, checks 2022 + 2023 (feature set: current + dryness + terrain)"
+    params: {num_leaves: 7, min_child_samples: 2000, subsample: 1.0, subsample_freq: 1, colsample_bytree: 1.0}
+    n_trees: 2054                  # early-stopped count of check B, which trains on the same seasons as the final model
+  calibration:                     # beta calibration fitted on out-of-sample scores of all these seasons (rolling origin)
+    method: beta
+    lightgbm_seasons: [2020, 2021, 2022, 2023]
   xgboost:
     fixed: {objective: "binary:logistic", tree_method: hist, learning_rate: 0.05, max_depth: 6,
             min_child_weight: 50, subsample: 1.0, colsample_bytree: 0.8, n_estimators: 3000, nthread: 2}
@@ -107,6 +118,18 @@ model:                        # docs/MODEL.md, section 3
     groups:
       no_nearby_recent_fire: [nbr_fire_recent]
       no_past_fire_history: [nbr_fire_recent, fire_days_season_so_far, fire_days_last_season, fire_rate_prior_seasons]
+  finetune:                        # ml/finetune.py: experiments on development seasons only (test never read)
+    check_seasons: [2022, 2023]      # check A: train to 2021 -> 2022; check B: train to 2022 -> 2023
+    bootstrap_reps: 100              # day-resampled ranges for the model-minus-rule gap
+    normal_last_date: "2022-06-30"   # rain normals (ml/features_extra.py) use weather up to the end of the last training season only
+    calibration_score_seasons: [2020, 2021, 2022, 2023]   # out-of-sample scores, each from a model trained on earlier seasons
+    calibration_eval_seasons: [2022, 2023]                # each scored with calibrators fitted on earlier seasons only
+    tuning_grid:                     # every combination: 3 x 2 x 2 x 2 = 24, per feature set, on both checks (~2 hours)
+      num_leaves: [7, 15, 31]          # 63 dropped: the last search preferred the smallest trees
+      min_child_samples: [500, 2000]
+      subsample: [0.7, 1.0]
+      subsample_freq: [1]            # LightGBM ignores subsample unless this is above 0
+      colsample_bytree: [0.7, 1.0]
 
 web:                          # docs/WEBSITE.md
   output_dir: data/web/uttarakhand      # map-ready files made by integration/publish_web.py

@@ -20,4 +20,5 @@ cdsapi==0.7.7
 pytest==9.2.0
 affine==2.4.0
 joblib==1.5.3
+tabulate==0.10.0          # markdown tables in ml/ablation.py reports
 matplotlib==3.10.8

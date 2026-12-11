@@ -2,11 +2,18 @@
 
 Which seasons do what (no season has two jobs):
   tune        train on seasons <= 2021, check on 2022: picks LightGBM settings and tree counts
+              (skipped for LightGBM when model.chosen is set: the settings then come from
+              ml/finetune.py, which checks on 2022 AND 2023 and never reads a test season)
   fit         the final models are trained on all training seasons (2018-2022)
-  calibrate   isotonic regression on the validation season (2023) turns scores into probabilities
-  test        2024, 2025, 2026: scored once, at the end, never used to choose anything
+  calibrate   turns scores into probabilities. Baselines: isotonic regression on the validation
+              season (2023). LightGBM: model.calibration (default: the same isotonic on 2023; the
+              fine-tuned setting is beta calibration on out-of-sample scores from several seasons,
+              each scored by a model trained only on earlier seasons, "rolling origin")
+  test        2024, 2025, 2026: scored once, at the end, never used to choose anything.
+              Also scored on "new fires only" rows (no fire nearby in the previous days).
 
-Models: climatology, the prototype heuristic, logistic regression (baselines); LightGBM (main);
+Models: climatology, the prototype heuristic, the persistence rule (fires nearby in the previous days),
+logistic regression (baselines); LightGBM (main);
 LightGBM with latitude/longitude (to see whether location memorising helps); XGBoost (cross-check).
 Region test: LightGBM trained on one division (Garhwal or Kumaon) and tested on the other.
 
@@ -41,10 +48,12 @@ from sklearn.isotonic import IsotonicRegression
 
 from imagery.grid import load_config
 from ml import metrics as M
-from ml.baselines import Climatology, heuristic_score, logistic_model
+from ml import calibration as C
+from ml.baselines import Climatology, heuristic_score, logistic_model, persistence_score
 
-MODELS = ["climatology", "heuristic", "logistic", "lightgbm", "lightgbm_location", "xgboost"]
-BASELINES = ["climatology", "heuristic", "logistic"]
+MODELS = ["climatology", "heuristic", "persistence", "logistic", "lightgbm", "lightgbm_location", "xgboost"]
+BASELINES = ["climatology", "heuristic", "persistence", "logistic"]
+RECENT = "nbr_fire_recent"
 
 
 # ---------------------------------------------------------------- data and roles
@@ -163,12 +172,40 @@ class Scorer:
             return m.predict(df["cell_id"].to_numpy(), df["date"].dt.month.to_numpy())
         if name == "heuristic":
             return heuristic_score(df["tmax_c"], df["rh_min_pct"], df["wind_max_ms"])
+        if name == "persistence":
+            return persistence_score(df)
         X = df[self.feats_loc if name == "lightgbm_location" else self.feats]
         return m.predict_proba(X)[:, 1]
 
 
 def calibrate(raw: np.ndarray, y, w) -> IsotonicRegression:
     return IsotonicRegression(y_min=0.0, y_max=1.0, increasing=True, out_of_bounds="clip").fit(raw, y, sample_weight=w)
+
+
+def rolling_calibrator(fit, cal_df, S, ccfg, feats, best, lcfg, n_trees, seed, R, say):
+    """LightGBM calibrator fitted on out-of-sample scores pooled over several seasons. Each season
+    before the calibration season is scored by a model trained only on earlier seasons; the
+    calibration season itself is scored by the final model (trained on all seasons before it).
+    No test season can appear: the seasons must be training or calibration seasons."""
+    seasons = sorted(int(x) for x in ccfg["lightgbm_seasons"])
+    allowed = set(R["fit"]) | set(R["calibrate"])
+    if not set(seasons) <= allowed or set(seasons) & set(R["test"]):
+        raise ValueError(f"calibration seasons {seasons} must be training or calibration seasons")
+    raws, ys, ws = [], [], []
+    for s in seasons:
+        if s in R["calibrate"]:
+            ck, raw = cal_df, S.raw("lightgbm", cal_df)
+        else:
+            tr, ck = fit[fit["season"] < s], fit[fit["season"] == s]
+            if tr.empty or ck.empty:
+                raise ValueError(f"rolling calibration needs seasons before {s} and rows for {s}")
+            raw = fit_lightgbm(tr[feats], tr["fire"], tr["weight"], best, lcfg["fixed"], seed, n_trees).predict_proba(ck[feats])[:, 1]
+        raws.append(raw); ys.append(ck["fire"].to_numpy()); ws.append(ck["weight"].to_numpy(np.float64))
+        say(f"  rolling calibration: scored season {s}")
+    method = {"isotonic": C.Isotonic, "platt": C.Platt, "beta": C.Beta}[ccfg["method"]]
+    cal = method().fit(np.concatenate(raws), np.concatenate(ys), np.concatenate(ws))
+    say(f"LightGBM calibrated with {ccfg['method']} on seasons {seasons}")
+    return cal
 
 
 # ---------------------------------------------------------------- scoring
@@ -217,7 +254,8 @@ def bootstrap_block(y, w, day, raw: dict, cal: dict, reps: int, seed: int) -> pd
 
 # ---------------------------------------------------------------- main run
 
-def run(cfg: dict, out_dir: str | None = None, models: list[str] | None = None, bootstrap: bool = True) -> str:
+def run(cfg: dict, out_dir: str | None = None, models: list[str] | None = None, bootstrap: bool = True,
+        region: bool = True) -> str:
     out_dir = out_dir or cfg["output_dir"]
     mcfg, tb, seed = cfg["model"], cfg["table"], int(cfg["seed"])
     models = models or MODELS
@@ -244,9 +282,15 @@ def run(cfg: dict, out_dir: str | None = None, models: list[str] | None = None, 
     tr = guard(load_seasons(table_dir, R["tune_train"], cols), R["tune_train"], "tune")
     ck = guard(load_seasons(table_dir, R["tune_check"], cols), R["tune_check"], "tune check")
     say(f"tuning LightGBM on {len(tr)} rows, checking on {len(ck)} rows")
-    best, n_trees, tune_res = tune_lightgbm(tr, ck, feats, mcfg["lightgbm"], seed)
+    chosen = mcfg.get("chosen")
+    if chosen:
+        best, n_trees = dict(chosen["params"]), int(chosen["n_trees"])
+        tune_res = pd.DataFrame([{**best, "n_trees": n_trees, "source": chosen["source"]}])
+        say(f"LightGBM settings from {chosen['source']}: {best}, {n_trees} trees")
+    else:
+        best, n_trees, tune_res = tune_lightgbm(tr, ck, feats, mcfg["lightgbm"], seed)
+        say(f"chosen settings {best}, {n_trees} trees")
     tune_res.to_csv(os.path.join(vdir, "tuning.csv"), index=False)
-    say(f"chosen settings {best}, {n_trees} trees")
     xgb_trees = None
     if "xgboost" in models:
         xm = fit_xgboost(tr[feats], tr["fire"], tr["weight"], mcfg["xgboost"], seed,
@@ -266,7 +310,7 @@ def run(cfg: dict, out_dir: str | None = None, models: list[str] | None = None, 
         if name == "climatology":
             S.models[name] = Climatology(mcfg["climatology_pseudo_days"]).fit(
                 fit["cell_id"], fit["date"].dt.month, fit["fire"], fit["weight"])
-        elif name == "heuristic":
+        elif name in ("heuristic", "persistence"):
             S.models[name] = "no fitting"
         elif name == "logistic":
             S.models[name] = logistic_model(mcfg["logistic"]["C"], mcfg["logistic"]["max_iter"], seed).fit(
@@ -286,6 +330,10 @@ def run(cfg: dict, out_dir: str | None = None, models: list[str] | None = None, 
     for name in models:
         calibrators[name] = calibrate(S.raw(name, cal_df), cal_df["fire"], cal_df["weight"])
     say(f"calibrated on {len(cal_df)} rows of season {R['calibrate']}")
+    ccfg = mcfg.get("calibration", {"method": "isotonic", "lightgbm_seasons": R["calibrate"]})
+    old_lgbm_cal = calibrators.get("lightgbm")
+    if "lightgbm" in models and (ccfg["method"] != "isotonic" or list(ccfg["lightgbm_seasons"]) != list(R["calibrate"])):
+        calibrators["lightgbm"] = rolling_calibrator(fit, cal_df, S, ccfg, feats, best, lcfg, n_trees, seed, R, say)
 
     # save models before testing, so what is tested is exactly what is saved
     if "lightgbm" in S.models:
@@ -302,7 +350,8 @@ def run(cfg: dict, out_dir: str | None = None, models: list[str] | None = None, 
     joblib.dump(calibrators, os.path.join(vdir, "calibrators.joblib"))
 
     # 4. test, one season at a time
-    metric_rows, boot_rows, pooled = [], [], {"y": [], "w": [], "day": [], "raw": {n: [] for n in models}, "cal": {n: [] for n in models}}
+    metric_rows, boot_rows, pooled = [], [], {"y": [], "w": [], "day": [], "new": [], "old_cal": [],
+                                              "raw": {n: [] for n in models}, "cal": {n: [] for n in models}}
     for s in R["test"]:
         te = guard(load_seasons(table_dir, [s], cols), [s], "test")
         raw = {n: S.raw(n, te) for n in models}
@@ -314,20 +363,40 @@ def run(cfg: dict, out_dir: str | None = None, models: list[str] | None = None, 
             b = bootstrap_block(y, w, day, raw, cal, mcfg["bootstrap_reps"], seed)
             b.insert(0, "season", str(s))
             boot_rows.append(b)
-        pooled["y"].append(y); pooled["w"].append(w); pooled["day"].append(day)
+        new = te[RECENT].to_numpy() == 0
+        for r in score_block(y[new], w[new], day[new], {n: v[new] for n, v in raw.items()}, {n: v[new] for n, v in cal.items()}, mcfg):
+            metric_rows.append({"season": f"{s} new fires", **r})
+        pooled["y"].append(y); pooled["w"].append(w); pooled["day"].append(day); pooled["new"].append(new)
+        if old_lgbm_cal is not None:
+            pooled["old_cal"].append(old_lgbm_cal.predict(raw["lightgbm"]).astype(np.float32))
         for n in models:
             pooled["raw"][n].append(raw[n].astype(np.float32)); pooled["cal"][n].append(cal[n].astype(np.float32))
         say(f"tested season {s}: {len(te)} rows, {int(y.sum())} fire rows")
         del te
-    y, w, day = (np.concatenate(pooled[k]) for k in ("y", "w", "day"))
+    y, w, day, new = (np.concatenate(pooled[k]) for k in ("y", "w", "day", "new"))
     raw = {n: np.concatenate(v) for n, v in pooled["raw"].items()}
     cal = {n: np.concatenate(v) for n, v in pooled["cal"].items()}
     for r in score_block(y, w, day, raw, cal, mcfg):
         metric_rows.append({"season": "all test", **r})
+    for r in score_block(y[new], w[new], day[new], {n: v[new] for n, v in raw.items()}, {n: v[new] for n, v in cal.items()}, mcfg):
+        metric_rows.append({"season": "all test new fires", **r})
     if bootstrap:
         b = bootstrap_block(y, w, day, raw, cal, mcfg["bootstrap_reps"], seed)
         b.insert(0, "season", "all test")
         boot_rows.append(b)
+        b = bootstrap_block(y[new], w[new], day[new], {n: v[new] for n, v in raw.items()}, {n: v[new] for n, v in cal.items()},
+                            mcfg["bootstrap_reps"], seed)
+        b.insert(0, "season", "all test new fires")
+        boot_rows.append(b)
+    cal_cmp = None
+    if pooled["old_cal"] and calibrators["lightgbm"] is not old_lgbm_cal:
+        old = np.concatenate(pooled["old_cal"])
+        cal_cmp = pd.DataFrame([
+            {"calibration": f"{ccfg['method']} on {list(ccfg['lightgbm_seasons'])} (used)", "brier": M.brier(y, cal["lightgbm"], w),
+             "ece": M.ece(y, cal["lightgbm"], w, mcfg["ece_bins"]), "max_probability": float(cal["lightgbm"].max())},
+            {"calibration": f"isotonic on {R['calibrate']} (previous method, for reference only)", "brier": M.brier(y, old, w),
+             "ece": M.ece(y, old, w, mcfg["ece_bins"]), "max_probability": float(old.max())}])
+        cal_cmp.to_csv(os.path.join(vdir, "calibration_compare.csv"), index=False)
     met = pd.DataFrame(metric_rows)
     if bootstrap:
         met = met.merge(pd.concat(boot_rows), on=["season", "model"], how="left")
@@ -336,11 +405,11 @@ def run(cfg: dict, out_dir: str | None = None, models: list[str] | None = None, 
     rel.to_csv(os.path.join(vdir, "reliability.csv"), index=False)
     _plot_reliability(rel, os.path.join(vdir, "reliability.png"))
     say("test scoring done")
-    del pooled, raw, cal
+    del pooled, raw, cal, new
 
     # 5. region test (Garhwal <-> Kumaon), LightGBM without location
     reg = None
-    if "lightgbm" in models:
+    if "lightgbm" in models and region:
         reg = region_test(cfg, fit, cal_df, table_dir, R, cols, dist, feats, best, n_trees, say)
         reg.to_csv(os.path.join(vdir, "region_test.csv"), index=False)
 
@@ -350,6 +419,8 @@ def run(cfg: dict, out_dir: str | None = None, models: list[str] | None = None, 
         "version": version, "created": datetime.now().isoformat(timespec="seconds"), "seed": seed,
         "roles": R, "features": feats, "location_features": mcfg["location_features"],
         "lightgbm_settings": {**lcfg["fixed"], **best, "n_estimators": n_trees}, "xgboost_trees": xgb_trees,
+        "lightgbm_calibration": ccfg,
+        "run_options": {"models": list(models), "bootstrap": bootstrap, "region_test": bool(region)},
         "model_config": mcfg, "rows": {"fit": len(fit), "calibrate": len(cal_df)},
         "libraries": {"python": platform.python_version(), "numpy": np.__version__, "pandas": pd.__version__,
                       "scikit-learn": sklearn.__version__, "lightgbm": lgb.__version__, "xgboost": xgb.__version__},
@@ -358,7 +429,7 @@ def run(cfg: dict, out_dir: str | None = None, models: list[str] | None = None, 
     }
     with open(os.path.join(vdir, "metadata.yaml"), "w", encoding="utf-8") as f:
         yaml.safe_dump(meta, f, sort_keys=False, allow_unicode=True)
-    _write_report(vdir, met, tune_res, reg, meta)
+    _write_report(vdir, met, tune_res, reg, meta, cal_cmp)
     say(f"done: {vdir}")
     return vdir
 
@@ -439,13 +510,16 @@ def _md(df: pd.DataFrame) -> str:
     return "\n".join([head, sep, *body])
 
 
-def _write_report(vdir, met, tune_res, reg, meta):
+def _write_report(vdir, met, tune_res, reg, meta, cal_cmp=None):
     show = ["season", "model", "pr_auc", "pr_auc_lo", "pr_auc_hi", "brier", "ece",
             "capture_top_0.01", "capture_top_0.05", "value_at_0.001", "value_at_0.01"]
     show = [c for c in show if c in met.columns]
     lines = [f"# Model run {meta['version']}", "", f"Created {meta['created']}, seed {meta['seed']}.", "",
              "## Test results", "", _md(met[show]), "",
-             "## Tuning (train <= 2021, check 2022)", "", _md(tune_res), ""]
+             "## LightGBM settings", "", _md(tune_res), ""]
+    if cal_cmp is not None:
+        lines += ["## LightGBM calibration on the test seasons (method fixed beforehand; old method shown for reference)", "",
+                  _md(cal_cmp), ""]
     if reg is not None:
         lines += ["## Region test", "", _md(reg[["tested_on", "model", "pr_auc", "brier", "ece", "capture_top_0.01", "capture_top_0.05"]]), ""]
     lines += ["## Run log", "", "```", *meta["log"], "```", ""]
